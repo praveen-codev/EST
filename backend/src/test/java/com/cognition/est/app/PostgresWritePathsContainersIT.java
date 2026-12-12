@@ -145,7 +145,7 @@ class PostgresWritePathsContainersIT {
 
         Instant expired = Instant.now().minusSeconds(3600);
         refreshTokens.create("family_expired", member, "pg-expired", null, expired, expired);
-        identityService.startLink(member, expired);
+        identityService.startLink(ORG, member, expired);
         assertThat(count("select count(*) from oauth_link_states")).isEqualTo(1);
         housekeeping.purge();
         assertThat(refreshTokens.findByHash("pg-expired")).isEmpty();
@@ -154,7 +154,7 @@ class PostgresWritePathsContainersIT {
 
     @Test
     void calendarLinkAndSyncPersistEvidenceAndDecisions() throws Exception {
-        identityService.startLink(SEEDED_MEMBER, NOW.minusSeconds(601));
+        identityService.startLink(ORG, SEEDED_MEMBER, NOW.minusSeconds(601));
         String state = linkState(NOW);
         assertThat(count("select count(*) from oauth_link_states")).isEqualTo(1);
         assertThatThrownBy(() -> identityService.completeLink("mock:pg-calendar", "unknown", NOW))
@@ -172,7 +172,8 @@ class PostgresWritePathsContainersIT {
         syncRuns.insert(
                 ORG,
                 new SyncRun(run, identity, "initial", NOW, null, "running", 0, 0, 0, 0, 0, null));
-        assertThat(syncRuns.findRecentForMember(SEEDED_MEMBER, 1).getFirst().finishedAt()).isNull();
+        assertThat(syncRuns.findRecentForMember(ORG, SEEDED_MEMBER, 1).getFirst().finishedAt())
+                .isNull();
 
         String eventId = "event_postgres";
         CalendarEvent original = event(eventId, identity, "Before");
@@ -263,13 +264,16 @@ class PostgresWritePathsContainersIT {
         SyncRun finished =
                 new SyncRun(run, identity, "initial", NOW, LATER, "ok", 2, 2, 0, 0, 1, null);
         syncRuns.finish(finished);
-        assertThat(syncRuns.findRecentForMember(SEEDED_MEMBER, 1)).containsExactly(finished);
+        assertThat(syncRuns.findRecentForMember(ORG, SEEDED_MEMBER, 1)).containsExactly(finished);
         identities.recordSync(identity, "cursor", LATER);
-        assertThat(identities.findById(identity).orElseThrow().lastSyncAt()).isEqualTo(LATER);
+        assertThat(identities.findById(ORG, SEEDED_MEMBER, identity).orElseThrow().lastSyncAt())
+                .isEqualTo(LATER);
         identities.recordError(identity, "Unauthorized", true, LATER);
-        assertThat(identities.findById(identity).orElseThrow().status()).isEqualTo("NEEDS_REAUTH");
-        identityService.unlink(SEEDED_MEMBER, identity, LATER);
-        assertThat(identities.findById(identity).orElseThrow().status()).isEqualTo("DISABLED");
+        assertThat(identities.findById(ORG, SEEDED_MEMBER, identity).orElseThrow().status())
+                .isEqualTo("NEEDS_REAUTH");
+        identityService.unlink(ORG, SEEDED_MEMBER, identity, LATER);
+        assertThat(identities.findById(ORG, SEEDED_MEMBER, identity).orElseThrow().status())
+                .isEqualTo("DISABLED");
         assertThat(identities.refreshToken(identity)).isEmpty();
         assertThat(events.findById(eventId)).isPresent();
 
@@ -397,7 +401,7 @@ class PostgresWritePathsContainersIT {
 
     private String linkState(Instant now) {
         return UriComponentsBuilder.fromUri(
-                        URI.create(identityService.startLink(SEEDED_MEMBER, now)))
+                        URI.create(identityService.startLink(ORG, SEEDED_MEMBER, now)))
                 .build()
                 .getQueryParams()
                 .getFirst("state");
