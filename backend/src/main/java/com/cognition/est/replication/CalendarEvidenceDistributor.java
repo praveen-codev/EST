@@ -79,6 +79,8 @@ public final class CalendarEvidenceDistributor {
     }
 
     private static int replicateFromEnv(Map<String, String> env) throws SQLException {
+        if (!"true".equals(env.get("EST_ALLOW_CONFIDENTIAL_SANDBOX_REPLICATION")))
+            throw new JobExit.Refused("production calendar evidence replication is not approved");
         PostgresUrl source = PostgresUrl.parse(required(env, "EST_SOURCE_DATABASE_URL"));
         PostgresUrl target = PostgresUrl.parse(required(env, "EST_SANDBOX_DATABASE_URL"));
         if (source.jdbcUrl().equals(target.jdbcUrl()))
@@ -285,7 +287,7 @@ public final class CalendarEvidenceDistributor {
                         Set.of(),
                         row -> row));
         Map<String, String> eventIds = new LinkedHashMap<>();
-        Map<String, String> previousEtags = new HashMap<>();
+        Map<String, String> previousRevisions = new HashMap<>();
         counts.put(
                 "events",
                 copy(
@@ -329,12 +331,12 @@ public final class CalendarEvidenceDistributor {
                                                     row.get("provider_event_id"));
                             if (existing != null) row.put("id", existing);
                             String id = (String) row.get("id");
-                            String etag =
+                            String revision =
                                     first(
                                             target,
-                                            "select coalesce(etag, '') from calendar_events where id = ?",
+                                            "select status || ':' || coalesce(etag, '') from calendar_events where id = ?",
                                             id);
-                            if (etag != null) previousEtags.put(id, etag);
+                            if (revision != null) previousRevisions.put(id, revision);
                             eventIds.put(sourceId, id);
                             return row;
                         }));
@@ -368,7 +370,7 @@ public final class CalendarEvidenceDistributor {
                             row.put("event_id", event);
                             return row;
                         }));
-        counts.putAll(propose(sandbox, organizationId, eventIds.values(), previousEtags, now));
+        counts.putAll(propose(sandbox, organizationId, eventIds.values(), previousRevisions, now));
         return counts;
     }
 
@@ -380,7 +382,7 @@ public final class CalendarEvidenceDistributor {
             JdbcClient sandbox,
             String organizationId,
             Collection<String> eventIds,
-            Map<String, String> previousEtags,
+            Map<String, String> previousRevisions,
             Instant now) {
         JsonCodec json = new JsonCodec();
         EventRepository events = new EventRepository(sandbox);
@@ -421,7 +423,8 @@ public final class CalendarEvidenceDistributor {
                         now);
                 created++;
             } else if (!Objects.equals(
-                    previousEtags.get(eventId), Objects.requireNonNullElse(event.etag(), ""))) {
+                    previousRevisions.get(eventId),
+                    event.status() + ":" + Objects.requireNonNullElse(event.etag(), ""))) {
                 ops.reanalyzeCandidate(organizationId, candidate.get(), event, now);
                 reanalyzed++;
             }

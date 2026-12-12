@@ -7,7 +7,9 @@ import java.util.List;
 /** A calendar backend (Google, or the in-process mock in the local profile). */
 public interface CalendarProvider {
 
-    record Page(List<ProviderEvent> events, String nextSyncToken, boolean fullResync) {}
+    record Window(Instant from, Instant until) {}
+
+    record Page(List<ProviderEvent> events, String nextSyncToken, Window completeWindow) {}
 
     /** Identity row needed to call the provider; tokens are decrypted by the implementation. */
     record IdentityRef(
@@ -16,9 +18,8 @@ public interface CalendarProvider {
     String name();
 
     /**
-     * Fetch changes since {@code identity.syncToken()} (null = initial bounded lookback).
-     * Implementations must signal a required full resync (Google 410) by returning {@code
-     * fullResync=true} with a fresh page.
+     * Fetch all pages before returning. A non-null complete window allows reconciliation of
+     * previously seen events that the provider no longer returns in that window.
      */
     Page fetch(IdentityRef identity, Member owner, Instant now) throws CalendarAccessException;
 

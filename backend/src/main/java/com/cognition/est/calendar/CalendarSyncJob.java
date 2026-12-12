@@ -106,15 +106,20 @@ public class CalendarSyncJob {
     }
 
     static int run(Map<String, String> env, String... args) {
+        String track = env.getOrDefault("EST_SYNC_TRACK", TrackGuard.PROD);
+        if (!TrackGuard.PROD.equals(track) && !TrackGuard.CALENDAR_SANDBOX.equals(track)) {
+            System.err.println("Calendar sync job refused: invalid EST_SYNC_TRACK");
+            return JobExit.REFUSED;
+        }
         try (ConfigurableApplicationContext context =
                 new SpringApplicationBuilder(CalendarSyncJob.class)
                         .web(WebApplicationType.NONE)
                         .bannerMode(Banner.Mode.OFF)
                         .logStartupInfo(false)
-                        .properties(defaults(env))
+                        .properties(defaults(env, track))
                         .run(args)) {
             return context.getBean(CalendarSyncJob.class)
-                    .execute(env.getOrDefault("EST_SYNC_ORG", DEFAULT_ORG), Instant.now());
+                    .execute(track, env.getOrDefault("EST_SYNC_ORG", DEFAULT_ORG), Instant.now());
         } catch (JobExit.Refused e) {
             System.err.println("Calendar sync job refused: " + e.getMessage());
             return JobExit.REFUSED;
@@ -124,9 +129,9 @@ public class CalendarSyncJob {
         }
     }
 
-    private static Map<String, Object> defaults(Map<String, String> env) {
+    private static Map<String, Object> defaults(Map<String, String> env, String track) {
         Map<String, Object> defaults = new HashMap<>();
-        defaults.put("spring.profiles.default", "prod");
+        defaults.put("spring.profiles.default", track);
         defaults.put("spring.main.register-shutdown-hook", "false");
         defaults.put("spring.flyway.enabled", "false");
         defaults.put("EST_DB_POOL_SIZE", "2");
@@ -134,7 +139,11 @@ public class CalendarSyncJob {
         defaults.put("logging.level.com.cognition.est", "OFF");
         defaults.put("logging.level.com.zaxxer.hikari", "WARN");
         defaults.put("logging.level.org.flywaydb", "WARN");
-        String url = env.get("EST_PROD_DATABASE_URL");
+        String url =
+                env.get(
+                        TrackGuard.CALENDAR_SANDBOX.equals(track)
+                                ? "EST_CALENDAR_SANDBOX_DATABASE_URL"
+                                : "EST_PROD_DATABASE_URL");
         if (url != null && !url.isBlank()) {
             PostgresUrl db = PostgresUrl.parse(url);
             defaults.put("SPRING_DATASOURCE_URL", db.jdbcUrl());
@@ -144,22 +153,24 @@ public class CalendarSyncJob {
         return defaults;
     }
 
-    int execute(String orgId, Instant now) {
+    int execute(String track, String orgId, Instant now) {
         try {
             TrackGuard.check(props);
         } catch (IllegalStateException e) {
             throw new JobExit.Refused(e.getMessage());
         }
-        if (!TrackGuard.PROD.equals(props.track()))
-            throw new JobExit.Refused("runs only on the prod track, not " + props.track());
+        if (!track.equals(props.track()))
+            throw new JobExit.Refused(
+                    "profile track does not match the requested scheduling track");
         if (!props.calendarSyncEnabled())
             throw new JobExit.Refused("calendar sync is disabled for this track");
         if (props.google().mock()) throw new JobExit.Refused("mock Google is enabled");
-        SchemaVersion.requireCurrent(dataSource, "production");
+        SchemaVersion.requireCurrent(
+                dataSource, TrackGuard.PROD.equals(track) ? "production" : track);
         String claimed =
                 TrackGuard.claimed(jdbc)
                         .orElseThrow(() -> new JobExit.Refused("database has no track claim"));
-        if (!TrackGuard.PROD.equals(claimed))
+        if (!track.equals(claimed))
             throw new JobExit.Refused("database is claimed by the " + claimed + " track");
 
         Map<String, Integer> counts = new java.util.LinkedHashMap<>();

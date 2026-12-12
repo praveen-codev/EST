@@ -54,6 +54,17 @@ class TrackGuardTest {
         assertThatThrownBy(() -> TrackGuard.claim(jdbc, "prod", Instant.now()))
                 .isInstanceOf(IllegalStateException.class)
                 .hasMessageContaining("belongs to the sandbox track");
+        assertThatThrownBy(() -> TrackGuard.claim(jdbc, "calendar-sandbox", Instant.now()))
+                .isInstanceOf(IllegalStateException.class)
+                .hasMessageContaining("belongs to the sandbox track");
+    }
+
+    @Test
+    void realCalendarSandboxRejectsDemoEndpointsAndMockGoogle() {
+        assertThatThrownBy(() -> TrackGuard.check(props("calendar-sandbox", true, false)))
+                .isInstanceOf(IllegalStateException.class);
+        assertThatThrownBy(() -> TrackGuard.check(props("calendar-sandbox", false, true)))
+                .isInstanceOf(IllegalStateException.class);
     }
 
     private static JdbcClient racedBy(String winner) {

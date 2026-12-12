@@ -313,9 +313,19 @@ class CalendarEvidenceDistributorContainersIT {
                         + postgres.getMappedPort(5432)
                         + "/";
         return Map.of(
-                "EST_SOURCE_DATABASE_URL", base + "prod" + databases + "?sslmode=disable",
-                "EST_SANDBOX_DATABASE_URL", base + "sandbox" + databases + "?sslmode=disable",
-                "EST_REPLICATION_DRY_RUN", String.valueOf(dryRun));
+                "EST_SOURCE_DATABASE_URL",
+                base + "prod" + databases + "?sslmode=disable",
+                "EST_SANDBOX_DATABASE_URL",
+                base + "sandbox" + databases + "?sslmode=disable",
+                "EST_ALLOW_CONFIDENTIAL_SANDBOX_REPLICATION",
+                "true",
+                "EST_REPLICATION_DRY_RUN",
+                String.valueOf(dryRun));
+    }
+
+    @Test
+    void refusesReplicationWithoutExplicitApproval() {
+        assertThat(CalendarEvidenceDistributor.run(Map.of())).isEqualTo(JobExit.REFUSED);
     }
 
     @Test

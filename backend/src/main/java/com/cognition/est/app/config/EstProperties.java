@@ -14,7 +14,7 @@ import org.springframework.validation.annotation.Validated;
 @Validated
 @ConfigurationProperties(prefix = "est")
 public record EstProperties(
-        /** Runtime data track. User-facing deployments are prod or sandbox. */
+        /** Runtime data track. User-facing deployments are prod, sandbox or calendar-sandbox. */
         @DefaultValue("prod") @NotBlank String track,
         /** Whether this runtime may link calendars or run direct provider synchronization. */
         @DefaultValue("true") boolean calendarSyncEnabled,

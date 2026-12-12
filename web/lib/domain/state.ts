@@ -34,7 +34,7 @@ export interface DataState {
 }
 
 export interface Features {
-  track: "prod" | "sandbox";
+  track: "prod" | "sandbox" | "calendar-sandbox";
   calendarSyncEnabled: boolean;
   devMode: boolean;
   mockGoogle: boolean;

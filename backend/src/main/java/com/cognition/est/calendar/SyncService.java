@@ -13,10 +13,12 @@ import com.cognition.est.domain.repo.SyncRunRepository;
 import com.cognition.est.domain.service.SessionOps;
 import java.time.Instant;
 import java.util.ArrayList;
+import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
 import java.util.Optional;
+import java.util.Set;
 import java.util.function.Function;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -102,14 +104,28 @@ public class SyncService {
                             return identities
                                     .findById(orgId, idn.memberId(), idn.id())
                                     .filter(current -> "ACTIVE".equals(current.status()))
-                                    .map(current -> syncLocked(orgId, current, kind, now));
+                                    .flatMap(
+                                            current ->
+                                                    members.findById(current.memberId())
+                                                            .filter(
+                                                                    owner ->
+                                                                            "ACTIVE"
+                                                                                    .equals(
+                                                                                            owner
+                                                                                                    .status()))
+                                                            .map(
+                                                                    owner ->
+                                                                            syncLocked(
+                                                                                    orgId, current,
+                                                                                    owner, kind,
+                                                                                    now)));
                         }));
     }
 
-    private SyncRun syncLocked(String orgId, Identity idn, String kind, Instant now) {
+    private SyncRun syncLocked(String orgId, Identity idn, Member owner, String kind, Instant now) {
         CalendarProvider provider = providers.get(idn.provider());
         String runId = Ids.fresh("run");
-        String runKind = idn.syncToken() == null ? "initial" : kind;
+        String runKind = idn.lastSyncAt() == null ? "initial" : kind;
         SyncRun running =
                 new SyncRun(runId, idn.id(), runKind, now, null, "running", 0, 0, 0, 0, 0, null);
         runs.insert(orgId, running);
@@ -128,8 +144,13 @@ public class SyncService {
             identities.recordError(idn.id(), failed.error(), false, now);
             return failed;
         }
-        Member owner = members.findById(idn.memberId()).orElseThrow();
         try {
+            if ("google".equals(idn.provider())
+                    && !GoogleOAuthClientImpl.hasLeastPrivilegeCalendarGrant(idn.scopes()))
+                throw new CalendarProvider.CalendarAccessException(
+                        "Re-link Google Calendar to grant the current read-only event permission.",
+                        true,
+                        null);
             CalendarProvider.Page page =
                     provider.fetch(
                             new CalendarProvider.IdentityRef(
@@ -140,8 +161,9 @@ public class SyncService {
                                     idn.syncToken()),
                             owner,
                             now);
-            if (page.fullResync()) identities.clearSyncToken(idn.id());
             Counters c = ingest(orgId, idn, owner, page.events(), runId, now);
+            if (page.completeWindow() != null)
+                c.updated += reconcileWindow(orgId, idn.id(), page, runId, now);
             identities.recordSync(idn.id(), page.nextSyncToken(), now);
             return finish(
                     running,
@@ -164,6 +186,34 @@ public class SyncService {
         }
     }
 
+    private int reconcileWindow(
+            String orgId,
+            String identityId,
+            CalendarProvider.Page page,
+            String runId,
+            Instant now) {
+        Set<String> seen = new HashSet<>();
+        page.events().forEach(event -> seen.add(event.providerEventId()));
+        var window = page.completeWindow();
+        int updated = 0;
+        for (var old :
+                events.findActiveInWindow(orgId, identityId, window.from(), window.until())) {
+            if (seen.contains(old.providerEventId())) continue;
+            events.markCancelled(orgId, old.id(), runId, now);
+            candidates
+                    .findByEvent(old.id())
+                    .ifPresent(
+                            candidate ->
+                                    ops.reanalyzeCandidate(
+                                            orgId,
+                                            candidate,
+                                            events.findById(old.id()).orElseThrow(),
+                                            now));
+            updated++;
+        }
+        return updated;
+    }
+
     private static final class Counters {
         int added, updated, unchanged, candidates;
     }
@@ -180,7 +230,8 @@ public class SyncService {
             CalendarEvent next = EventFingerprint.toCalendarEvent(p, idn.id(), owner.id());
             var existing = events.findById(next.id());
             if (existing.isPresent()) {
-                if (Objects.equals(existing.get().etag(), next.etag())) {
+                if (Objects.equals(existing.get().etag(), next.etag())
+                        && Objects.equals(existing.get().status(), next.status())) {
                     c.unchanged++;
                     continue;
                 }

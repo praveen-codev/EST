@@ -55,10 +55,15 @@ class CalendarSyncJobTest {
     }
 
     private int runJob(String... extra) {
+        return runJob(Map.of(), "prod", extra);
+    }
+
+    private int runJob(Map<String, String> env, String profile, String... extra) {
         byte[] key = new byte[32];
         new SecureRandom().nextBytes(key);
         String[] base = {
-            "--spring.profiles.active=prod",
+            "--spring.profiles.active=" + profile,
+            "--spring.datasource.driver-class-name=org.h2.Driver",
             "--SPRING_DATASOURCE_URL=" + url,
             "--SPRING_DATASOURCE_USERNAME=sa",
             "--SPRING_DATASOURCE_PASSWORD=",
@@ -67,7 +72,7 @@ class CalendarSyncJobTest {
         String[] args = new String[base.length + extra.length];
         System.arraycopy(base, 0, args, 0, base.length);
         System.arraycopy(extra, 0, args, base.length, extra.length);
-        return CalendarSyncJob.run(Map.of(), args);
+        return CalendarSyncJob.run(env, args);
     }
 
     private void claim(String track) {
@@ -140,6 +145,45 @@ class CalendarSyncJobTest {
     }
 
     @Test
+    void realCalendarSandboxRequiresItsOwnDatabaseClaimAndExplicitJobTrack() {
+        var env = Map.of("EST_SYNC_TRACK", "calendar-sandbox");
+        claim("prod");
+        assertThat(runJob(env, "calendar-sandbox")).isEqualTo(JobExit.REFUSED);
+        assertThat(runJob(Map.of(), "calendar-sandbox")).isEqualTo(JobExit.REFUSED);
+        db.sql("delete from deployment_track").update();
+        claim("calendar-sandbox");
+        assertThat(runJob()).isEqualTo(JobExit.REFUSED);
+        assertThat(runJob(env, "calendar-sandbox")).isEqualTo(JobExit.OK);
+    }
+
+    @Test
+    void identitiesOfInactiveMembersAreNeverSynced() {
+        claim("prod");
+        identity("idn_inactive", "inactive@cognition.ai");
+        db.sql("update members set status = 'SUSPENDED' where id = 'mem_idn_inactive'").update();
+
+        assertThat(runJob()).isEqualTo(JobExit.OK);
+        assertThat(stdout()).contains("identities=0, ok=0, failed=0");
+    }
+
+    @Test
+    void priorBroaderGoogleGrantIsNotUsed() {
+        claim("prod");
+        identity("idn_a", "a@cognition.ai");
+        db.sql("update member_identities set provider = 'google', scopes = ? where id = 'idn_a'")
+                .param(
+                        GoogleOAuthClientImpl.EVENTS_READONLY
+                                + "|https://www.googleapis.com/auth/calendar.readonly")
+                .update();
+        assertThat(runJob()).isEqualTo(JobExit.PARTIAL);
+        assertThat(
+                        db.sql("select status from member_identities where id = 'idn_a'")
+                                .query(String.class)
+                                .single())
+                .isEqualTo("NEEDS_REAUTH");
+    }
+
+    @Test
     void failingIdentityIsIsolatedAndReportedOnlyAsCounts() {
         claim("prod");
         identity("idn_a", "a@cognition.ai");
@@ -162,10 +206,11 @@ class CalendarSyncJobTest {
         identity("idn_a", "a@cognition.ai");
         db.sql(
                         "update member_identities set provider = 'google', refresh_token_enc = ?,"
-                                + " refresh_token_iv = ? where id = 'idn_a'")
+                                + " refresh_token_iv = ?, scopes = ? where id = 'idn_a'")
                 .params(
                         Base64.getEncoder().encodeToString(new byte[32]),
-                        Base64.getEncoder().encodeToString(new byte[12]))
+                        Base64.getEncoder().encodeToString(new byte[12]),
+                        GoogleOAuthClientImpl.EVENTS_READONLY)
                 .update();
         assertThat(runJob("--est.google.client-id=id", "--est.google.client-secret=secret"))
                 .isEqualTo(JobExit.PARTIAL);

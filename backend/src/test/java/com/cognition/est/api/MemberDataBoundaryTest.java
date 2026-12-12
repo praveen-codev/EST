@@ -145,13 +145,25 @@ class MemberDataBoundaryTest {
     void calendarLinkInitialSyncAndUnlinkUseTheMembersOrganization() throws Exception {
         Member member = otherOrgMember("mem_external");
         String token = token(member);
+        var start =
+                mvc.perform(
+                                post(API + "/calendar/identities/link/start")
+                                        .header("Authorization", "Bearer " + token))
+                        .andExpect(status().isOk())
+                        .andReturn()
+                        .getResponse();
         String authorizationUrl =
-                call(post(API + "/calendar/identities/link/start"), token, 200)
-                        .get("authorizationUrl")
-                        .asString();
+                JSON.readTree(start.getContentAsString()).get("authorizationUrl").asString();
+        var stateCookie = start.getCookie("est_calendar_link_state");
+        assertThat(stateCookie).isNotNull();
         URI callback = URI.create(authorizationUrl);
         String location =
-                mvc.perform(get(URI.create(callback.getRawPath() + "?" + callback.getRawQuery())))
+                mvc.perform(
+                                get(URI.create(
+                                                callback.getRawPath()
+                                                        + "?"
+                                                        + callback.getRawQuery()))
+                                        .cookie(stateCookie))
                         .andExpect(status().isFound())
                         .andReturn()
                         .getResponse()
