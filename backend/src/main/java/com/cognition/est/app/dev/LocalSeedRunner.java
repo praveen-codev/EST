@@ -1,5 +1,6 @@
 package com.cognition.est.app.dev;
 
+import static com.cognition.est.app.db.JdbcValues.json;
 import static com.cognition.est.app.db.JdbcValues.timestamp;
 
 import java.time.DayOfWeek;
@@ -884,7 +885,7 @@ public class LocalSeedRunner implements ApplicationRunner {
                     .param("type", h.type())
                     .param("outcome", h.outcome())
                     .param("summary", h.summary())
-                    .param("prov", provenance)
+                    .param("prov", json(provenance))
                     .param("created", timestamp(created))
                     .update();
             h.contacts()

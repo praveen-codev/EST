@@ -1,5 +1,6 @@
 package com.cognition.est.domain.repo;
 
+import static com.cognition.est.app.db.JdbcValues.json;
 import static com.cognition.est.app.db.JdbcValues.timestamp;
 
 import com.cognition.est.domain.model.Suggestion;
@@ -93,10 +94,10 @@ public class SuggestionRepository {
                 .param("cand", s.candidateId())
                 .param("session", s.sessionId())
                 .param("field", s.field())
-                .param("value", json.toJson(s.field(), s.value()))
+                .param("value", json(json.toJson(s.field(), s.value())))
                 .param("label", s.label())
                 .param("conf", BigDecimal.valueOf(s.confidence()))
-                .param("evidence", json.write(s.evidence()))
+                .param("evidence", json(json.write(s.evidence())))
                 .param("status", s.status())
                 .param("pv", s.promptVersion())
                 .param("by", s.decidedBy())
@@ -110,7 +111,7 @@ public class SuggestionRepository {
                         "update suggestions set label = :label, confidence = :conf, evidence = :evidence where id = :id")
                 .param("label", s.label())
                 .param("conf", BigDecimal.valueOf(s.confidence()))
-                .param("evidence", json.write(s.evidence()))
+                .param("evidence", json(json.write(s.evidence())))
                 .param("id", s.id())
                 .update();
     }

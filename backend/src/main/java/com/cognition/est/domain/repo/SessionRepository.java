@@ -1,5 +1,6 @@
 package com.cognition.est.domain.repo;
 
+import static com.cognition.est.app.db.JdbcValues.json;
 import static com.cognition.est.app.db.JdbcValues.timestamp;
 
 import com.cognition.est.domain.model.Session;
@@ -241,7 +242,7 @@ public class SessionRepository {
                 .param("outcome", s.outcomeId())
                 .param("summary", s.summary())
                 .param("notes", s.notes())
-                .param("prov", json.write(s.provenance()))
+                .param("prov", json(json.write(s.provenance())))
                 .param("version", s.version())
                 .param("cb", s.createdBy())
                 .param("ca", timestamp(s.createdAt()))
@@ -278,7 +279,7 @@ public class SessionRepository {
                         .param("outcome", s.outcomeId())
                         .param("summary", s.summary())
                         .param("notes", s.notes())
-                        .param("prov", json.write(s.provenance()))
+                        .param("prov", json(json.write(s.provenance())))
                         .param("version", s.version())
                         .param("ub", s.updatedBy())
                         .param("ua", timestamp(s.updatedAt()))

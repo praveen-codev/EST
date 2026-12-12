@@ -1,5 +1,6 @@
 package com.cognition.est.domain.repo;
 
+import static com.cognition.est.app.db.JdbcValues.json;
 import static com.cognition.est.app.db.JdbcValues.timestamp;
 
 import com.cognition.est.domain.model.Attendee;
@@ -155,7 +156,7 @@ public class EventRepository {
                         .param("etag", e.etag())
                         .param("hash", e.contentHash())
                         .param("status", e.status())
-                        .param("raw", raw)
+                        .param("raw", json(raw))
                         .param("run", runId)
                         .param("now", timestamp(now))
                         .param("id", e.id())
@@ -184,7 +185,7 @@ public class EventRepository {
                     .param("etag", e.etag())
                     .param("hash", e.contentHash())
                     .param("status", e.status())
-                    .param("raw", raw)
+                    .param("raw", json(raw))
                     .param("run", runId)
                     .param("now", timestamp(now))
                     .update();
