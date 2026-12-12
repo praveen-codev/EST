@@ -23,6 +23,10 @@ java {
 dependencies {
     implementation(platform(SpringBootPlugin.BOM_COORDINATES))
     annotationProcessor(platform(SpringBootPlugin.BOM_COORDINATES))
+    implementation(platform(libs.jackson2.bom))
+    constraints {
+        implementation(libs.guava)
+    }
 
     implementation(libs.boot.webmvc)
     implementation(libs.boot.validation)
