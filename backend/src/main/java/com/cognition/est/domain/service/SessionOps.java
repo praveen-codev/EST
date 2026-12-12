@@ -80,12 +80,17 @@ public class SessionOps {
 
     /* ───────────────────────── candidates ───────────────────────── */
 
+    private Optional<Candidate> ownedCandidate(String orgId, String candidateId, String memberId) {
+        return candidates
+                .findById(orgId, candidateId)
+                .filter(c -> c.ownerMemberId().equals(memberId));
+    }
+
     @Transactional
     public Session confirmCandidate(
             String orgId, String candidateId, String memberId, Instant now) {
         Candidate cand =
-                candidates
-                        .findById(orgId, candidateId)
+                ownedCandidate(orgId, candidateId, memberId)
                         .orElseThrow(() -> new NotFoundException("No candidate " + candidateId));
         if (!"open".equals(cand.status())) {
             if (cand.sessionId() != null)
@@ -120,19 +125,17 @@ public class SessionOps {
     }
 
     @Transactional
-    public void dismissCandidate(String orgId, String candidateId, Instant now) {
+    public void dismissCandidate(String orgId, String candidateId, String memberId, Instant now) {
         Candidate c =
-                candidates
-                        .findById(orgId, candidateId)
+                ownedCandidate(orgId, candidateId, memberId)
                         .orElseThrow(() -> new NotFoundException("No candidate " + candidateId));
         if ("open".equals(c.status())) candidates.setStatus(candidateId, "dismissed", null, now);
     }
 
     @Transactional
-    public void restoreCandidate(String orgId, String candidateId, Instant now) {
+    public void restoreCandidate(String orgId, String candidateId, String memberId, Instant now) {
         Candidate c =
-                candidates
-                        .findById(orgId, candidateId)
+                ownedCandidate(orgId, candidateId, memberId)
                         .orElseThrow(() -> new NotFoundException("No candidate " + candidateId));
         if ("dismissed".equals(c.status()) || "merged".equals(c.status()))
             candidates.setStatus(candidateId, "open", null, now);
@@ -145,14 +148,12 @@ public class SessionOps {
     @Transactional
     public Session mergeDuplicate(String orgId, String candidateId, String memberId, Instant now) {
         Candidate cand =
-                candidates
-                        .findById(orgId, candidateId)
+                ownedCandidate(orgId, candidateId, memberId)
                         .orElseThrow(() -> new NotFoundException("No candidate " + candidateId));
         if (cand.duplicateOfCandidateId() == null)
             throw new IllegalArgumentException("Candidate is not flagged as a duplicate");
         Candidate original =
-                candidates
-                        .findById(orgId, cand.duplicateOfCandidateId())
+                ownedCandidate(orgId, cand.duplicateOfCandidateId(), memberId)
                         .orElseThrow(() -> new NotFoundException("Original candidate missing"));
         Session session =
                 original.sessionId() != null
@@ -171,7 +172,7 @@ public class SessionOps {
     @Transactional
     public List<String> confirmAllLikely(String orgId, String memberId, Instant now) {
         List<String> ids = new ArrayList<>();
-        for (Candidate c : candidates.findByOwner(memberId)) {
+        for (Candidate c : candidates.findByOwner(orgId, memberId)) {
             if (!"open".equals(c.status())
                     || !"likely".equals(c.classification().bucket())
                     || c.duplicateOfCandidateId() != null) continue;
@@ -189,8 +190,11 @@ public class SessionOps {
                 suggestions
                         .findById(orgId, suggestionId)
                         .orElseThrow(() -> new NotFoundException("No suggestion " + suggestionId));
-        if (s.sessionId() == null)
+        if (s.sessionId() == null) {
+            ownedCandidate(orgId, s.candidateId(), memberId)
+                    .orElseThrow(() -> new NotFoundException("No suggestion " + suggestionId));
             throw new ConflictException("Suggestion belongs to an unconfirmed candidate");
+        }
         Session session =
                 sessions.findById(orgId, s.sessionId())
                         .orElseThrow(() -> new NotFoundException("Session missing"));
@@ -432,7 +436,7 @@ public class SessionOps {
         SuggestionEngine.Result result =
                 SuggestionEngine.analyze(
                         next, candidateId, contexts.forMember(orgId, next.ownerMemberId()), json);
-        List<CalendarEvent> ownerEvents = events.findByOwner(next.ownerMemberId());
+        List<CalendarEvent> ownerEvents = events.findByOwner(orgId, next.ownerMemberId());
         CalendarEvent dup =
                 next.cancelled() ? null : EventFingerprint.findDuplicate(next, ownerEvents);
         String dupCandidate =

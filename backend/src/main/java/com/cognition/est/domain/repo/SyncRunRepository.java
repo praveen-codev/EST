@@ -35,10 +35,11 @@ public class SyncRunRepository {
     private static final String SELECT =
             "select id, identity_id, kind, started_at, finished_at, status, events_seen, events_new, events_updated, events_unchanged, candidates_created, error from calendar_sync_runs";
 
-    public List<SyncRun> findRecentForMember(String memberId, int limit) {
+    public List<SyncRun> findRecentForMember(String orgId, String memberId, int limit) {
         return jdbc.sql(
                         SELECT
-                                + " where identity_id in (select id from member_identities where member_id = :m) order by started_at desc limit :n")
+                                + " where organization_id = :org and identity_id in (select id from member_identities where organization_id = :org and member_id = :m) order by started_at desc limit :n")
+                .param("org", orgId)
                 .param("m", memberId)
                 .param("n", limit)
                 .query(MAPPER)

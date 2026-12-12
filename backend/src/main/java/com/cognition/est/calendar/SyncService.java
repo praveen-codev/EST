@@ -80,7 +80,7 @@ public class SyncService {
     public List<SyncRun> syncMember(String orgId, String memberId, String kind, Instant now) {
         synchronized (memberLocks.computeIfAbsent(memberId, k -> new Object())) {
             List<SyncRun> out = new ArrayList<>();
-            for (Identity idn : identities.findByMember(memberId)) {
+            for (Identity idn : identities.findByMember(orgId, memberId)) {
                 if (!"ACTIVE".equals(idn.status())) continue;
                 syncIdentity(orgId, idn, kind, now).ifPresent(out::add);
             }
@@ -100,7 +100,7 @@ public class SyncService {
                         status -> {
                             if (!identities.lockForSync(idn.id())) return Optional.empty();
                             return identities
-                                    .findById(idn.id())
+                                    .findById(orgId, idn.memberId(), idn.id())
                                     .filter(current -> "ACTIVE".equals(current.status()))
                                     .map(current -> syncLocked(orgId, current, kind, now));
                         }));
