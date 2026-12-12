@@ -11,8 +11,7 @@ class PostgresUrlTest {
     void neonUrlBecomesJdbcWithRequiredTlsByDefault() {
         PostgresUrl url = PostgresUrl.parse("postgresql://est_job:p%40ss@ep-x.neon.tech/neondb");
         assertThat(url.jdbcUrl())
-                .isEqualTo(
-                        "jdbc:postgresql://ep-x.neon.tech:5432/neondb?sslmode=require&stringtype=unspecified");
+                .isEqualTo("jdbc:postgresql://ep-x.neon.tech:5432/neondb?sslmode=require");
         assertThat(url.username()).isEqualTo("est_job");
         assertThat(url.password()).isEqualTo("p@ss");
         assertThat(url.toString()).doesNotContain("p@ss").doesNotContain("est_job");

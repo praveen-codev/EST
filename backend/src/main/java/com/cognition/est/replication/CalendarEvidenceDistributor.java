@@ -1,5 +1,7 @@
 package com.cognition.est.replication;
 
+import static com.cognition.est.app.db.JdbcValues.timestamp;
+
 import com.cognition.est.app.config.TrackGuard;
 import com.cognition.est.app.db.PostgresUrl;
 import com.cognition.est.app.db.SchemaVersion;
@@ -27,7 +29,6 @@ import java.sql.SQLException;
 import java.sql.Statement;
 import java.time.Instant;
 import java.time.OffsetDateTime;
-import java.time.ZoneOffset;
 import java.time.temporal.ChronoUnit;
 import java.util.ArrayList;
 import java.util.Arrays;
@@ -160,7 +161,7 @@ public final class CalendarEvidenceDistributor {
         JdbcClient sandbox = JdbcClient.create(new SingleConnectionDataSource(target, true));
         verifyTracks(source, target, sandbox, now);
         Map<String, Integer> counts = new LinkedHashMap<>();
-        OffsetDateTime since = cutoff.atOffset(ZoneOffset.UTC);
+        OffsetDateTime since = timestamp(cutoff);
         counts.put(
                 "organizations",
                 copy(

@@ -43,8 +43,7 @@ public record PostgresUrl(String jdbcUrl, String username, String password) {
                         + "/"
                         + database
                         + "?sslmode="
-                        + sslMode
-                        + "&stringtype=unspecified";
+                        + sslMode;
         return new PostgresUrl(jdbc, user, password);
     }
 

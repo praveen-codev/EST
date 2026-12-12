@@ -1,5 +1,6 @@
 package com.cognition.est.audit;
 
+import static com.cognition.est.app.db.JdbcValues.json;
 import static com.cognition.est.app.db.JdbcValues.timestamp;
 
 import com.cognition.est.domain.model.Ids;
@@ -35,7 +36,7 @@ public class AuditRepository {
                 .param("action", action)
                 .param("type", targetType)
                 .param("target", targetId)
-                .param("details", json.write(details == null ? Map.of() : details))
+                .param("details", json(json.write(details == null ? Map.of() : details)))
                 .param("now", timestamp(Instant.now()))
                 .update();
     }

@@ -1,5 +1,6 @@
 package com.cognition.est.domain.repo;
 
+import static com.cognition.est.app.db.JdbcValues.json;
 import static com.cognition.est.app.db.JdbcValues.timestamp;
 
 import com.cognition.est.domain.model.Candidate;
@@ -89,12 +90,12 @@ public class CandidateRepository {
                 """)
                         .param("score", BigDecimal.valueOf(c.classification().score()))
                         .param("bucket", c.classification().bucket())
-                        .param("reasons", json.write(c.classification().reasons()))
+                        .param("reasons", json(json.write(c.classification().reasons())))
                         .param("dup", c.duplicateOfCandidateId())
                         .param("status", c.status())
                         .param("session", c.sessionId())
                         .param("text", c.redactedText())
-                        .param("red", json.write(c.redactions()))
+                        .param("red", json(json.write(c.redactions())))
                         .param("updated", timestamp(c.updatedAt()))
                         .param("id", c.id())
                         .update();
@@ -110,12 +111,12 @@ public class CandidateRepository {
                     .param("owner", c.ownerMemberId())
                     .param("score", BigDecimal.valueOf(c.classification().score()))
                     .param("bucket", c.classification().bucket())
-                    .param("reasons", json.write(c.classification().reasons()))
+                    .param("reasons", json(json.write(c.classification().reasons())))
                     .param("dup", c.duplicateOfCandidateId())
                     .param("status", c.status())
                     .param("session", c.sessionId())
                     .param("text", c.redactedText())
-                    .param("red", json.write(c.redactions()))
+                    .param("red", json(json.write(c.redactions())))
                     .param("created", timestamp(c.createdAt()))
                     .param("updated", timestamp(c.updatedAt()))
                     .update();

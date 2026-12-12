@@ -44,8 +44,7 @@ class CalendarEvidenceDistributorContainersIT {
                 + ":"
                 + postgres.getMappedPort(5432)
                 + "/"
-                + database
-                + "?stringtype=unspecified";
+                + database;
     }
 
     private static Connection database(String name) throws SQLException {
@@ -361,7 +360,7 @@ class CalendarEvidenceDistributorContainersIT {
     void sourceSnapshotIsReadOnlyOnTheServer() throws SQLException {
         try (Connection source =
                 DriverManager.getConnection(
-                        url("prod" + databases) + "&readOnly=true&readOnlyMode=always",
+                        url("prod" + databases) + "?readOnly=true&readOnlyMode=always",
                         postgres.getUsername(),
                         postgres.getPassword())) {
             CalendarEvidenceDistributor.beginReadOnlySnapshot(source);
