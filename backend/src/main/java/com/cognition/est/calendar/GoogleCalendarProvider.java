@@ -19,17 +19,15 @@ import com.google.auth.oauth2.UserCredentials;
 import java.io.IOException;
 import java.time.Duration;
 import java.time.Instant;
+import java.time.temporal.ChronoUnit;
 import java.util.ArrayList;
 import java.util.List;
-import org.slf4j.Logger;
-import org.slf4j.LoggerFactory;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
 import org.springframework.stereotype.Component;
 
 /**
- * Google Calendar v3 with incremental sync: the first run is a bounded lookback (-30d … +60d,
- * recurrences expanded), later runs send the stored syncToken and receive only changes. A 410 from
- * Google means the token expired → full resync. Refresh tokens are decrypted only here.
+ * Google Calendar v3 with a rolling window and expanded recurrences. A fixed incremental cursor
+ * would not discover unchanged events entering the window as time passes.
  */
 @Component
 @ConditionalOnProperty(
@@ -38,9 +36,12 @@ import org.springframework.stereotype.Component;
         havingValue = "false",
         matchIfMissing = true)
 public class GoogleCalendarProvider implements CalendarProvider {
-    private static final Logger log = LoggerFactory.getLogger(GoogleCalendarProvider.class);
     private static final Duration LOOKBACK = Duration.ofDays(30);
     private static final Duration LOOKAHEAD = Duration.ofDays(60);
+    private static final String FIELDS =
+            "nextPageToken,timeZone,items(id,recurringEventId,summary,description,location,"
+                    + "hangoutLink,conferenceData(entryPoints(uri)),start,end,organizer(email),"
+                    + "attendees(email,displayName,responseStatus,organizer),etag,status)";
 
     private final EstProperties props;
     private final IdentityRepository identities;
@@ -70,7 +71,16 @@ public class GoogleCalendarProvider implements CalendarProvider {
                                                 "No refresh token stored for this calendar; re-link it.",
                                                 true,
                                                 null));
-        String refreshToken = crypto.decrypt(new TokenCrypto.Encrypted(enc.ciphertext(), enc.iv()));
+        String refreshToken;
+        try {
+            refreshToken = crypto.decrypt(new TokenCrypto.Encrypted(enc.ciphertext(), enc.iv()));
+        } catch (IllegalStateException e) {
+            throw new CalendarAccessException(
+                    "Stored calendar credential could not be decrypted; check EST_CRYPTO_KEY or"
+                            + " re-link this calendar.",
+                    false,
+                    e);
+        }
         Calendar calendar;
         try {
             UserCredentials creds =
@@ -91,18 +101,8 @@ public class GoogleCalendarProvider implements CalendarProvider {
             throw new CalendarAccessException("Could not build Google Calendar client", false, e);
         }
         try {
-            return list(calendar, identity.syncToken(), now, false);
+            return list(calendar, now);
         } catch (GoogleJsonResponseException e) {
-            if (e.getStatusCode() == 410) {
-                log.info(
-                        "sync token expired for identity {}; running a full resync", identity.id());
-                try {
-                    return list(calendar, null, now, true);
-                } catch (IOException inner) {
-                    throw new CalendarAccessException(
-                            "Full resync failed: " + inner.getMessage(), false, inner);
-                }
-            }
             boolean reauth =
                     e.getStatusCode() == 401
                             || (e.getDetails() != null
@@ -115,40 +115,36 @@ public class GoogleCalendarProvider implements CalendarProvider {
             throw new CalendarAccessException(
                     reauth
                             ? "Google access was revoked; re-link this calendar."
-                            : "Google Calendar unreachable: " + e.getMessage(),
+                            : "Google Calendar request failed",
                     reauth,
                     e);
         }
     }
 
-    private Page list(Calendar calendar, String syncToken, Instant now, boolean fullResync)
-            throws IOException {
+    static Page list(Calendar calendar, Instant now) throws IOException {
+        Instant from = now.minus(LOOKBACK).truncatedTo(ChronoUnit.SECONDS);
+        Instant until = now.plus(LOOKAHEAD).truncatedTo(ChronoUnit.SECONDS);
         List<ProviderEvent> out = new ArrayList<>();
         String pageToken = null;
-        String nextSyncToken = null;
         do {
             Calendar.Events.List req =
                     calendar.events()
                             .list("primary")
+                            .setFields(FIELDS)
                             .setMaxResults(250)
                             .setPageToken(pageToken)
-                            .setShowDeleted(true);
-            if (syncToken != null) {
-                req.setSyncToken(syncToken);
-            } else {
-                req.setSingleEvents(true)
-                        .setTimeMin(new DateTime(now.minus(LOOKBACK).toEpochMilli()))
-                        .setTimeMax(new DateTime(now.plus(LOOKAHEAD).toEpochMilli()));
-            }
+                            .setShowDeleted(true)
+                            .setSingleEvents(true)
+                            .setTimeMin(new DateTime(from.toEpochMilli()))
+                            .setTimeMax(new DateTime(until.toEpochMilli()));
             Events page = req.execute();
             for (Event e : page.getItems() == null ? List.<Event>of() : page.getItems()) {
                 ProviderEvent pe = map(e, page.getTimeZone());
                 if (pe != null) out.add(pe);
             }
             pageToken = page.getNextPageToken();
-            if (page.getNextSyncToken() != null) nextSyncToken = page.getNextSyncToken();
         } while (pageToken != null);
-        return new Page(out, nextSyncToken, fullResync);
+        return new Page(out, null, new Window(from, until));
     }
 
     static ProviderEvent map(Event e, String calendarTz) {
@@ -192,7 +188,7 @@ public class GoogleCalendarProvider implements CalendarProvider {
                 attendees,
                 e.getEtag(),
                 "cancelled".equals(e.getStatus()) ? "cancelled" : "confirmed",
-                e.toString());
+                null);
     }
 
     private static Instant when(com.google.api.services.calendar.model.EventDateTime dt) {

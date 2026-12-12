@@ -209,8 +209,8 @@ test("sign-in gate, linked calendars (partner account), sign out", async ({ page
   await expect(page.getByRole("heading", { name: "Linked calendars" })).toBeVisible({ timeout: 20_000 });
   await expect(page.getByText("alex@cognition.ai", { exact: false }).first()).toBeVisible();
   await page.getByRole("button", { name: "Add Google account" }).click();
-  await page.waitForURL(/settings\/calendars\?linked=/, { timeout: 20_000 });
   await expect(page.getByText("Calendar linked")).toBeVisible();
+  await expect(page).toHaveURL(/\/settings\/calendars$/);
   await expect(page.getByText("partner@cognition.ai", { exact: true })).toBeVisible({ timeout: 10_000 });
 
   // Unlink keeps the page consistent and never shows any token material.

@@ -666,7 +666,7 @@ public class MockCalendarProvider implements CalendarProvider {
                 page.stream()
                         .map(sp -> toProviderEvent(anchor, sp, todayOffset, identity.memberId()))
                         .toList();
-        return new Page(events, String.valueOf(Math.min(cursor + 1, all.size())), false);
+        return new Page(events, String.valueOf(Math.min(cursor + 1, all.size())), null);
     }
 
     private ProviderEvent toProviderEvent(

@@ -10,6 +10,10 @@ group = "com.cognition"
 version = "0.1.0-SNAPSHOT"
 description = "Enablement Session Tracker API"
 
+springBoot {
+    mainClass = "com.cognition.est.EstApiApplication"
+}
+
 java {
     toolchain {
         languageVersion = JavaLanguageVersion.of(libs.versions.java.get())
@@ -19,6 +23,10 @@ java {
 dependencies {
     implementation(platform(SpringBootPlugin.BOM_COORDINATES))
     annotationProcessor(platform(SpringBootPlugin.BOM_COORDINATES))
+    implementation(platform(libs.jackson2.bom))
+    constraints {
+        implementation(libs.guava)
+    }
 
     implementation(libs.boot.webmvc)
     implementation(libs.boot.validation)
@@ -71,6 +79,20 @@ tasks.withType<Test>().configureEach {
 
 tasks.bootJar {
     layered { enabled = true }
+}
+
+tasks.register<JavaExec>("migrateArchive") {
+    group = "database"
+    description = "Apply the archive-only Flyway migrations."
+    classpath = sourceSets.main.get().runtimeClasspath
+    mainClass = "com.cognition.est.archive.ArchiveMigrator"
+}
+
+tasks.register<JavaExec>("replicateCalendarEvidence") {
+    group = "database"
+    description = "Replicate production calendar evidence into the sandbox track."
+    classpath = sourceSets.main.get().runtimeClasspath
+    mainClass = "com.cognition.est.replication.CalendarEvidenceDistributor"
 }
 
 spotless {

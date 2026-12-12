@@ -5,6 +5,7 @@ import com.cognition.est.ai.SuggestionEngine;
 import com.cognition.est.app.web.ConflictException;
 import com.cognition.est.app.web.NotFoundException;
 import com.cognition.est.audit.AuditRepository;
+import com.cognition.est.calendar.EventFingerprint;
 import com.cognition.est.domain.model.CalendarEvent;
 import com.cognition.est.domain.model.Candidate;
 import com.cognition.est.domain.model.Client;
@@ -79,12 +80,17 @@ public class SessionOps {
 
     /* ───────────────────────── candidates ───────────────────────── */
 
+    private Optional<Candidate> ownedCandidate(String orgId, String candidateId, String memberId) {
+        return candidates
+                .findById(orgId, candidateId)
+                .filter(c -> c.ownerMemberId().equals(memberId));
+    }
+
     @Transactional
     public Session confirmCandidate(
             String orgId, String candidateId, String memberId, Instant now) {
         Candidate cand =
-                candidates
-                        .findById(orgId, candidateId)
+                ownedCandidate(orgId, candidateId, memberId)
                         .orElseThrow(() -> new NotFoundException("No candidate " + candidateId));
         if (!"open".equals(cand.status())) {
             if (cand.sessionId() != null)
@@ -119,19 +125,17 @@ public class SessionOps {
     }
 
     @Transactional
-    public void dismissCandidate(String orgId, String candidateId, Instant now) {
+    public void dismissCandidate(String orgId, String candidateId, String memberId, Instant now) {
         Candidate c =
-                candidates
-                        .findById(orgId, candidateId)
+                ownedCandidate(orgId, candidateId, memberId)
                         .orElseThrow(() -> new NotFoundException("No candidate " + candidateId));
         if ("open".equals(c.status())) candidates.setStatus(candidateId, "dismissed", null, now);
     }
 
     @Transactional
-    public void restoreCandidate(String orgId, String candidateId, Instant now) {
+    public void restoreCandidate(String orgId, String candidateId, String memberId, Instant now) {
         Candidate c =
-                candidates
-                        .findById(orgId, candidateId)
+                ownedCandidate(orgId, candidateId, memberId)
                         .orElseThrow(() -> new NotFoundException("No candidate " + candidateId));
         if ("dismissed".equals(c.status()) || "merged".equals(c.status()))
             candidates.setStatus(candidateId, "open", null, now);
@@ -144,14 +148,12 @@ public class SessionOps {
     @Transactional
     public Session mergeDuplicate(String orgId, String candidateId, String memberId, Instant now) {
         Candidate cand =
-                candidates
-                        .findById(orgId, candidateId)
+                ownedCandidate(orgId, candidateId, memberId)
                         .orElseThrow(() -> new NotFoundException("No candidate " + candidateId));
         if (cand.duplicateOfCandidateId() == null)
             throw new IllegalArgumentException("Candidate is not flagged as a duplicate");
         Candidate original =
-                candidates
-                        .findById(orgId, cand.duplicateOfCandidateId())
+                ownedCandidate(orgId, cand.duplicateOfCandidateId(), memberId)
                         .orElseThrow(() -> new NotFoundException("Original candidate missing"));
         Session session =
                 original.sessionId() != null
@@ -170,7 +172,7 @@ public class SessionOps {
     @Transactional
     public List<String> confirmAllLikely(String orgId, String memberId, Instant now) {
         List<String> ids = new ArrayList<>();
-        for (Candidate c : candidates.findByOwner(memberId)) {
+        for (Candidate c : candidates.findByOwner(orgId, memberId)) {
             if (!"open".equals(c.status())
                     || !"likely".equals(c.classification().bucket())
                     || c.duplicateOfCandidateId() != null) continue;
@@ -188,8 +190,11 @@ public class SessionOps {
                 suggestions
                         .findById(orgId, suggestionId)
                         .orElseThrow(() -> new NotFoundException("No suggestion " + suggestionId));
-        if (s.sessionId() == null)
+        if (s.sessionId() == null) {
+            ownedCandidate(orgId, s.candidateId(), memberId)
+                    .orElseThrow(() -> new NotFoundException("No suggestion " + suggestionId));
             throw new ConflictException("Suggestion belongs to an unconfirmed candidate");
+        }
         Session session =
                 sessions.findById(orgId, s.sessionId())
                         .orElseThrow(() -> new NotFoundException("Session missing"));
@@ -424,6 +429,41 @@ public class SessionOps {
                         result.redactions(),
                         cand.createdAt(),
                         now));
+    }
+
+    /** Analyzes newly ingested evidence into an open candidate with fresh proposals. */
+    public void createCandidate(String orgId, CalendarEvent next, String candidateId, Instant now) {
+        SuggestionEngine.Result result =
+                SuggestionEngine.analyze(
+                        next, candidateId, contexts.forMember(orgId, next.ownerMemberId()), json);
+        List<CalendarEvent> ownerEvents = events.findByOwner(orgId, next.ownerMemberId());
+        CalendarEvent dup =
+                next.cancelled() ? null : EventFingerprint.findDuplicate(next, ownerEvents);
+        String dupCandidate =
+                dup == null
+                        ? null
+                        : candidates
+                                .findByEvent(dup.id())
+                                .filter(x -> !"dismissed".equals(x.status()))
+                                .map(Candidate::id)
+                                .orElse(null);
+        people.insertMissing(orgId, result.newPeople(), now);
+        candidates.upsert(
+                orgId,
+                new Candidate(
+                        candidateId,
+                        next.id(),
+                        next.ownerMemberId(),
+                        result.classification(),
+                        dupCandidate,
+                        "open",
+                        null,
+                        result.redactedText(),
+                        result.redactions(),
+                        now,
+                        now));
+        for (Suggestion s : result.suggestions())
+            if (!suggestions.exists(s.id())) suggestions.insert(orgId, s, now);
     }
 
     boolean sessionAlreadyHas(Session session, Suggestion s) {

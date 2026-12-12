@@ -285,10 +285,11 @@ public class Views {
 
     public Inbox inbox(String orgId, String memberId) {
         Ref ref = ref(orgId);
-        List<Candidate> all = candidates.findByOwner(memberId);
-        Map<String, CalendarEvent> evs = index(events.findByOwner(memberId), CalendarEvent::id);
+        List<Candidate> all = candidates.findByOwner(orgId, memberId);
+        Map<String, CalendarEvent> evs =
+                index(events.findByOwner(orgId, memberId), CalendarEvent::id);
         Map<String, List<Suggestion>> sugs = new LinkedHashMap<>();
-        for (Suggestion s : suggestions.findByOwner(memberId))
+        for (Suggestion s : suggestions.findByOwner(orgId, memberId))
             sugs.computeIfAbsent(s.candidateId(), k -> new ArrayList<>()).add(s);
         Map<String, Long> recurring = new LinkedHashMap<>();
         evs.values()
@@ -535,8 +536,9 @@ public class Views {
             items.add(sessionItem(s, ref, pendingBySession.getOrDefault(s.id(), 0)));
         }
         if (f.includeCandidates()) {
-            Map<String, CalendarEvent> evs = index(events.findByOwner(memberId), CalendarEvent::id);
-            for (Candidate c : candidates.findByOwner(memberId)) {
+            Map<String, CalendarEvent> evs =
+                    index(events.findByOwner(orgId, memberId), CalendarEvent::id);
+            for (Candidate c : candidates.findByOwner(orgId, memberId)) {
                 if (!"open".equals(c.status())
                         || "unlikely".equals(c.classification().bucket())
                         || c.duplicateOfCandidateId() != null

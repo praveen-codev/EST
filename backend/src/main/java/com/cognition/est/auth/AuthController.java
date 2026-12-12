@@ -147,7 +147,9 @@ public class AuthController {
                                         new ResponseStatusException(
                                                 HttpStatus.UNAUTHORIZED, "Unknown member"));
         List<Identity> ids =
-                identities.findByMember(m.id()).stream().map(Identity::withoutSyncToken).toList();
+                identities.findByMember(p.orgId(), p.memberId()).stream()
+                        .map(Identity::withoutSyncToken)
+                        .toList();
         return new Me(m, ids, Map.of("id", m.orgId(), "name", "Cognition Enablement"));
     }
 }

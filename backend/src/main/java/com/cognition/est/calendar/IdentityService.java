@@ -1,5 +1,7 @@
 package com.cognition.est.calendar;
 
+import static com.cognition.est.app.db.JdbcValues.timestamp;
+
 import com.cognition.est.app.config.EstProperties;
 import com.cognition.est.app.crypto.TokenCrypto;
 import com.cognition.est.app.web.NotFoundException;
@@ -7,6 +9,7 @@ import com.cognition.est.audit.AuditRepository;
 import com.cognition.est.domain.model.Identity;
 import com.cognition.est.domain.model.Ids;
 import com.cognition.est.domain.repo.IdentityRepository;
+import com.cognition.est.domain.repo.MemberRepository;
 import java.nio.charset.StandardCharsets;
 import java.security.MessageDigest;
 import java.security.SecureRandom;
@@ -27,10 +30,11 @@ import org.springframework.transaction.annotation.Transactional;
  */
 @Service
 public class IdentityService {
-    private static final Duration STATE_TTL = Duration.ofMinutes(10);
+    public static final Duration STATE_TTL = Duration.ofMinutes(10);
 
     private final GoogleOAuthClient oauth;
     private final IdentityRepository identities;
+    private final MemberRepository members;
     private final TokenCrypto crypto;
     private final JdbcClient jdbc;
     private final AuditRepository audit;
@@ -40,31 +44,38 @@ public class IdentityService {
     public IdentityService(
             GoogleOAuthClient oauth,
             IdentityRepository identities,
+            MemberRepository members,
             TokenCrypto crypto,
             JdbcClient jdbc,
             AuditRepository audit,
             EstProperties props) {
         this.oauth = oauth;
         this.identities = identities;
+        this.members = members;
         this.crypto = crypto;
         this.jdbc = jdbc;
         this.audit = audit;
         this.props = props;
     }
 
-    public List<Identity> list(String memberId) {
-        return identities.findByMember(memberId).stream().map(Identity::withoutSyncToken).toList();
+    public List<Identity> list(String orgId, String memberId) {
+        return identities.findByMember(orgId, memberId).stream()
+                .map(Identity::withoutSyncToken)
+                .toList();
     }
 
     @Transactional
-    public String startLink(String memberId, Instant now) {
+    public LinkStart startLink(String orgId, String memberId, Instant now) {
+        members.findById(memberId)
+                .filter(m -> m.orgId().equals(orgId))
+                .orElseThrow(() -> new NotFoundException("No member " + memberId));
         String state = random();
         String verifier = random() + random();
         String challenge =
                 Base64.getUrlEncoder().withoutPadding().encodeToString(sha256Bytes(verifier));
         TokenCrypto.Encrypted enc = crypto.encrypt(verifier);
         jdbc.sql("delete from oauth_link_states where expires_at < :now")
-                .param("now", now)
+                .param("now", timestamp(now))
                 .update();
         jdbc.sql(
                         "insert into oauth_link_states (state_hash, member_id, pkce_verifier_enc, pkce_verifier_iv, created_at, expires_at) values (:h, :m, :enc, :iv, :now, :exp)")
@@ -72,13 +83,15 @@ public class IdentityService {
                 .param("m", memberId)
                 .param("enc", enc.ciphertext())
                 .param("iv", enc.iv())
-                .param("now", now)
-                .param("exp", now.plus(STATE_TTL))
+                .param("now", timestamp(now))
+                .param("exp", timestamp(now.plus(STATE_TTL)))
                 .update();
-        return oauth.authorizationUrl(state, challenge);
+        return new LinkStart(oauth.authorizationUrl(state, challenge), state);
     }
 
-    public record LinkResult(String identityId, String memberId) {}
+    public record LinkStart(String authorizationUrl, String state) {}
+
+    public record LinkResult(String identityId, String orgId, String memberId) {}
 
     /**
      * Called from the public callback: validates state, exchanges the code, stores the identity.
@@ -90,7 +103,11 @@ public class IdentityService {
             throw new IllegalArgumentException("Missing code or state");
         var row =
                 jdbc.sql(
-                                "select member_id, pkce_verifier_enc, pkce_verifier_iv, expires_at from oauth_link_states where state_hash = :h")
+                                """
+                                select s.member_id, s.pkce_verifier_enc, s.pkce_verifier_iv, s.expires_at, m.organization_id
+                                from oauth_link_states s join members m on m.id = s.member_id
+                                where s.state_hash = :h and m.status = 'ACTIVE'
+                                """)
                         .param("h", sha256Hex(state))
                         .query(
                                 (rs, i) ->
@@ -98,19 +115,22 @@ public class IdentityService {
                                             rs.getString(1),
                                             rs.getString(2),
                                             rs.getString(3),
-                                            rs.getTimestamp(4).toInstant()
+                                            rs.getTimestamp(4).toInstant(),
+                                            rs.getString(5)
                                         })
                         .optional()
                         .orElseThrow(
                                 () ->
                                         new IllegalArgumentException(
                                                 "Unknown or already used state"));
-        jdbc.sql("delete from oauth_link_states where state_hash = :h")
-                .param("h", sha256Hex(state))
-                .update();
+        if (jdbc.sql("delete from oauth_link_states where state_hash = :h")
+                        .param("h", sha256Hex(state))
+                        .update()
+                != 1) throw new IllegalArgumentException("Unknown or already used state");
         if (((Instant) row[3]).isBefore(now))
             throw new IllegalArgumentException("Link request expired; start again");
         String memberId = (String) row[0];
+        String orgId = (String) row[4];
         String verifier =
                 crypto.decrypt(new TokenCrypto.Encrypted((String) row[1], (String) row[2]));
         GoogleOAuthClient.Tokens tokens = oauth.exchangeCode(code, verifier);
@@ -121,7 +141,7 @@ public class IdentityService {
                     null);
         String provider = props.google().mock() ? "mock" : "google";
         TokenCrypto.Encrypted enc = crypto.encrypt(tokens.refreshToken());
-        var existing = identities.findByMemberAndEmail(memberId, provider, tokens.email());
+        var existing = identities.findByMemberAndEmail(orgId, memberId, provider, tokens.email());
         String id;
         if (existing.isPresent()) {
             id = existing.get().id();
@@ -130,11 +150,12 @@ public class IdentityService {
                     new IdentityRepository.EncryptedToken(enc.ciphertext(), enc.iv()),
                     tokens.sub(),
                     tokens.displayName(),
+                    tokens.scopes(),
                     now);
         } else {
             id = Ids.fresh("idn");
             identities.insert(
-                    "org_cognition",
+                    orgId,
                     new Identity(
                             id,
                             memberId,
@@ -151,21 +172,20 @@ public class IdentityService {
                     now);
         }
         audit.record(
-                "org_cognition",
+                orgId,
                 memberId,
                 "identity.linked",
                 "identity",
                 id,
                 Map.of("email", tokens.email(), "provider", provider));
-        return new LinkResult(id, memberId);
+        return new LinkResult(id, orgId, memberId);
     }
 
     @Transactional
-    public void unlink(String memberId, String identityId, Instant now) {
+    public void unlink(String orgId, String memberId, String identityId, Instant now) {
         Identity idn =
                 identities
-                        .findById(identityId)
-                        .filter(i -> i.memberId().equals(memberId))
+                        .findOwnedForUnlink(orgId, memberId, identityId)
                         .orElseThrow(
                                 () -> new NotFoundException("No linked calendar " + identityId));
         identities
@@ -182,12 +202,14 @@ public class IdentityService {
                             }
                         });
         jdbc.sql(
-                        "update member_identities set refresh_token_enc = null, refresh_token_iv = null, sync_token = null, status = 'DISABLED', updated_at = :now where id = :id")
-                .param("now", now)
+                        "update member_identities set refresh_token_enc = null, refresh_token_iv = null, sync_token = null, status = 'DISABLED', updated_at = :now where organization_id = :org and member_id = :m and id = :id")
+                .param("org", orgId)
+                .param("m", memberId)
+                .param("now", timestamp(now))
                 .param("id", identityId)
                 .update();
         audit.record(
-                "org_cognition",
+                orgId,
                 memberId,
                 "identity.unlinked",
                 "identity",

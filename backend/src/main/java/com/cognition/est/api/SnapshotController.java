@@ -83,7 +83,12 @@ public class SnapshotController {
     }
 
     public record Features(
-            boolean devMode, boolean mockGoogle, String scenario, int remainingPages) {}
+            String track,
+            boolean calendarSyncEnabled,
+            boolean devMode,
+            boolean mockGoogle,
+            String scenario,
+            int remainingPages) {}
 
     public record Snapshot(
             Member me,
@@ -110,7 +115,7 @@ public class SnapshotController {
         int remaining = 0;
         if (m != null) {
             Identity primary =
-                    identities.findByMember(me.id()).stream()
+                    identities.findByMember(p.orgId(), me.id()).stream()
                             .filter(i -> "mock".equals(i.provider()) && "ACTIVE".equals(i.status()))
                             .findFirst()
                             .orElse(null);
@@ -122,6 +127,8 @@ public class SnapshotController {
         }
         Features features =
                 new Features(
+                        props.track(),
+                        props.calendarSyncEnabled(),
                         props.dev().endpointsEnabled(),
                         props.google().mock(),
                         m == null ? null : m.scenario(),
@@ -135,11 +142,13 @@ public class SnapshotController {
                 people.findAll(p.orgId()),
                 catalog.findAll(p.orgId()),
                 sessions.findByOrg(p.orgId()),
-                candidates.findByOwner(me.id()),
-                suggestions.findByOwner(me.id()),
-                events.findByOwner(me.id()),
-                runs.findRecentForMember(me.id(), 50),
-                identities.findByMember(me.id()).stream().map(Identity::withoutSyncToken).toList(),
+                candidates.findByOwner(p.orgId(), me.id()),
+                suggestions.findByOwner(p.orgId(), me.id()),
+                events.findByOwner(p.orgId(), me.id()),
+                runs.findRecentForMember(p.orgId(), me.id(), 50),
+                identities.findByMember(p.orgId(), me.id()).stream()
+                        .map(Identity::withoutSyncToken)
+                        .toList(),
                 Map.of("id", p.orgId(), "name", "Cognition Enablement"));
     }
 }

@@ -10,8 +10,7 @@ import java.util.List;
 /**
  * Port of web/lib/ai/index.ts — the whole deterministic pipeline for one calendar event: normalise
  * → redact → classify → extract/match → validated suggestions. Same event + same context ⇒
- * identical output. Framework-free so it can be golden-tested and later swapped for a real model
- * provider behind the same signature.
+ * identical output. Calendar evidence must stay in this in-process, framework-free pipeline.
  */
 public final class SuggestionEngine {
     private SuggestionEngine() {}

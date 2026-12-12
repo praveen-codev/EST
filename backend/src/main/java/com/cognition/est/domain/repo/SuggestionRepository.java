@@ -1,5 +1,8 @@
 package com.cognition.est.domain.repo;
 
+import static com.cognition.est.app.db.JdbcValues.json;
+import static com.cognition.est.app.db.JdbcValues.timestamp;
+
 import com.cognition.est.domain.model.Suggestion;
 import java.math.BigDecimal;
 import java.time.Instant;
@@ -55,10 +58,11 @@ public class SuggestionRepository {
                 .list();
     }
 
-    public List<Suggestion> findByOwner(String ownerMemberId) {
+    public List<Suggestion> findByOwner(String orgId, String ownerMemberId) {
         return jdbc.sql(
                         SELECT
-                                + " where candidate_id in (select id from candidates where owner_member_id = :m) order by confidence desc, label")
+                                + " where organization_id = :org and candidate_id in (select id from candidates where organization_id = :org and owner_member_id = :m) order by confidence desc, label")
+                .param("org", orgId)
                 .param("m", ownerMemberId)
                 .query(mapper())
                 .list();
@@ -91,15 +95,15 @@ public class SuggestionRepository {
                 .param("cand", s.candidateId())
                 .param("session", s.sessionId())
                 .param("field", s.field())
-                .param("value", json.toJson(s.field(), s.value()))
+                .param("value", json(json.toJson(s.field(), s.value())))
                 .param("label", s.label())
                 .param("conf", BigDecimal.valueOf(s.confidence()))
-                .param("evidence", json.write(s.evidence()))
+                .param("evidence", json(json.write(s.evidence())))
                 .param("status", s.status())
                 .param("pv", s.promptVersion())
                 .param("by", s.decidedBy())
-                .param("at", s.decidedAt())
-                .param("now", now)
+                .param("at", timestamp(s.decidedAt()))
+                .param("now", timestamp(now))
                 .update();
     }
 
@@ -108,7 +112,7 @@ public class SuggestionRepository {
                         "update suggestions set label = :label, confidence = :conf, evidence = :evidence where id = :id")
                 .param("label", s.label())
                 .param("conf", BigDecimal.valueOf(s.confidence()))
-                .param("evidence", json.write(s.evidence()))
+                .param("evidence", json(json.write(s.evidence())))
                 .param("id", s.id())
                 .update();
     }
@@ -118,7 +122,7 @@ public class SuggestionRepository {
                         "update suggestions set status = :s, decided_by = :by, decided_at = :at where id = :id")
                 .param("s", status)
                 .param("by", decidedBy)
-                .param("at", decidedAt)
+                .param("at", timestamp(decidedAt))
                 .param("id", id)
                 .update();
     }

@@ -1,6 +1,6 @@
 "use client";
 
-import { useSearchParams } from "next/navigation";
+import { usePathname, useRouter, useSearchParams } from "next/navigation";
 import { useEffect, useState } from "react";
 import { AlertTriangle, CalendarPlus, CheckCircle2, Link2Off, RefreshCw } from "lucide-react";
 import { toast } from "sonner";
@@ -19,22 +19,41 @@ import { fmtAgo } from "@/lib/format";
 export function LinkedCalendars() {
   const hydrated = useHydrated();
   const params = useSearchParams();
+  const pathname = usePathname();
+  const router = useRouter();
   const identities = useStore((s) => s.identities);
   const load = useStore((s) => s.load);
   const syncNow = useStore((s) => s.syncNow);
   const syncing = useStore((s) => s.syncing);
   const mock = useStore((s) => s.features.mockGoogle);
+  const calendarSyncEnabled = useStore((s) => s.features.calendarSyncEnabled);
   const [busy, setBusy] = useState<string | null>(null);
 
   useEffect(() => {
     const linked = params.get("linked");
     const error = params.get("error");
-    if (linked) {
-      toast.success("Calendar linked", { id: `linked-${linked}`, description: "The first import has run; new events are in your inbox." });
+    if (error) {
+      toast.error("Linking failed", { id: "link-error", description: error });
+    } else if (linked) {
+      const rawCount = params.get("initialImport");
+      const count = rawCount !== null && /^\d+$/.test(rawCount) ? Number(rawCount) : null;
+      const description = count === null
+        ? "The initial sync did not complete. You can sync again from Settings."
+        : count === 0
+          ? "No new calendar events were imported."
+          : `Imported ${count} new calendar event${count === 1 ? "" : "s"}.`;
+      toast.success("Calendar linked", { id: `linked-${linked}`, description });
       void load();
     }
-    if (error) toast.error("Linking failed", { id: "link-error", description: error });
-  }, [params, load]);
+    if (params.has("linked") || params.has("error") || params.has("initialImport")) {
+      const remaining = new URLSearchParams(params);
+      remaining.delete("linked");
+      remaining.delete("error");
+      remaining.delete("initialImport");
+      const query = remaining.toString();
+      router.replace(pathname + (query ? `?${query}` : "") + window.location.hash, { scroll: false });
+    }
+  }, [params, pathname, router, load]);
 
   const startLink = async () => {
     setBusy("link");
@@ -74,10 +93,16 @@ export function LinkedCalendars() {
             Each Google account you link is read for enablement sessions. Candidates land in your inbox; nothing is confirmed automatically, and nothing is ever written back.
           </p>
         </div>
-        <Button onClick={startLink} disabled={busy === "link"} className="gap-2 bg-ai text-ai-foreground hover:bg-ai/90">
+        <Button onClick={startLink} disabled={!calendarSyncEnabled || busy === "link"} className="gap-2 bg-ai text-ai-foreground hover:bg-ai/90">
           <CalendarPlus className="size-4" /> Add Google account
         </Button>
       </div>
+
+      {!calendarSyncEnabled && (
+        <p className="mt-4 rounded-lg border border-warning/40 bg-warning/5 p-3 text-sm text-warning">
+          Sandbox calendars are managed by production replication. Link, sync, and unlink actions are disabled here.
+        </p>
+      )}
 
       <ul className="mt-6 space-y-3">
         {active.map((idn) => (
@@ -98,8 +123,8 @@ export function LinkedCalendars() {
               </div>
             </div>
             <div className="flex shrink-0 items-center gap-2">
-              <Button variant="outline" size="sm" onClick={() => void syncNow()} disabled={syncing} className="gap-1.5"><RefreshCw className={syncing ? "size-3.5 animate-spin" : "size-3.5"} /> Sync</Button>
-              <Button variant="ghost" size="sm" onClick={() => void unlink(idn)} disabled={busy === idn.id} className="gap-1.5 text-muted-foreground hover:text-destructive" aria-label={`Unlink ${idn.email}`}>
+              <Button variant="outline" size="sm" onClick={() => void syncNow()} disabled={!calendarSyncEnabled || syncing} className="gap-1.5"><RefreshCw className={syncing ? "size-3.5 animate-spin" : "size-3.5"} /> Sync</Button>
+              <Button variant="ghost" size="sm" onClick={() => void unlink(idn)} disabled={!calendarSyncEnabled || busy === idn.id} className="gap-1.5 text-muted-foreground hover:text-destructive" aria-label={`Unlink ${idn.email}`}>
                 <Link2Off className="size-3.5" /> Unlink
               </Button>
             </div>
@@ -120,7 +145,7 @@ export function LinkedCalendars() {
       )}
 
       <p className="mt-8 text-[11px] text-muted-foreground">
-        {mock ? "Local profile: “Google” is simulated; linking creates a partner account instantly." : "Scopes requested: calendar.readonly, calendar.events.readonly, openid email profile. Refresh tokens are encrypted at rest and revoked at Google when you unlink."}
+        {mock ? "Local profile: “Google” is simulated; linking creates a partner account instantly." : "Scopes requested: calendar.events.readonly, openid, email, profile. Refresh tokens are encrypted at rest and revoked at Google when you unlink."}
       </p>
     </div>
   );

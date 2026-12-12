@@ -1,33 +1,30 @@
 package com.cognition.est.calendar;
 
-import com.cognition.est.ai.SuggestionEngine;
 import com.cognition.est.domain.model.CalendarEvent;
-import com.cognition.est.domain.model.Candidate;
 import com.cognition.est.domain.model.Identity;
 import com.cognition.est.domain.model.Ids;
 import com.cognition.est.domain.model.Member;
-import com.cognition.est.domain.model.Suggestion;
 import com.cognition.est.domain.model.SyncRun;
 import com.cognition.est.domain.repo.CandidateRepository;
 import com.cognition.est.domain.repo.EventRepository;
 import com.cognition.est.domain.repo.IdentityRepository;
-import com.cognition.est.domain.repo.JsonCodec;
 import com.cognition.est.domain.repo.MemberRepository;
-import com.cognition.est.domain.repo.PersonRepository;
-import com.cognition.est.domain.repo.SuggestionRepository;
 import com.cognition.est.domain.repo.SyncRunRepository;
-import com.cognition.est.domain.service.EngineContextFactory;
 import com.cognition.est.domain.service.SessionOps;
 import java.time.Instant;
 import java.util.ArrayList;
+import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
+import java.util.Optional;
+import java.util.Set;
 import java.util.function.Function;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.stereotype.Service;
-import org.springframework.transaction.annotation.Transactional;
+import org.springframework.transaction.PlatformTransactionManager;
+import org.springframework.transaction.support.TransactionTemplate;
 
 /**
  * Calendar sync (port of runSync in web/lib/domain/ops.ts). For each linked identity: fetch the
@@ -44,12 +41,9 @@ public class SyncService {
     private final MemberRepository members;
     private final EventRepository events;
     private final CandidateRepository candidates;
-    private final SuggestionRepository suggestions;
-    private final PersonRepository people;
     private final SyncRunRepository runs;
-    private final EngineContextFactory contexts;
     private final SessionOps ops;
-    private final JsonCodec json;
+    private final TransactionTemplate tx;
 
     public SyncService(
             List<CalendarProvider> providerList,
@@ -57,12 +51,9 @@ public class SyncService {
             MemberRepository members,
             EventRepository events,
             CandidateRepository candidates,
-            SuggestionRepository suggestions,
-            PersonRepository people,
             SyncRunRepository runs,
-            EngineContextFactory contexts,
             SessionOps ops,
-            JsonCodec json) {
+            PlatformTransactionManager transactions) {
         this.providers =
                 providerList.stream()
                         .collect(
@@ -72,12 +63,9 @@ public class SyncService {
         this.members = members;
         this.events = events;
         this.candidates = candidates;
-        this.suggestions = suggestions;
-        this.people = people;
         this.runs = runs;
-        this.contexts = contexts;
         this.ops = ops;
-        this.json = json;
+        this.tx = new TransactionTemplate(transactions);
     }
 
     public boolean hasProvider(String name) {
@@ -94,19 +82,50 @@ public class SyncService {
     public List<SyncRun> syncMember(String orgId, String memberId, String kind, Instant now) {
         synchronized (memberLocks.computeIfAbsent(memberId, k -> new Object())) {
             List<SyncRun> out = new ArrayList<>();
-            for (Identity idn : identities.findByMember(memberId)) {
+            for (Identity idn : identities.findByMember(orgId, memberId)) {
                 if (!"ACTIVE".equals(idn.status())) continue;
-                out.add(syncIdentity(orgId, idn, kind, now));
+                syncIdentity(orgId, idn, kind, now).ifPresent(out::add);
             }
             return out;
         }
     }
 
-    @Transactional
-    public SyncRun syncIdentity(String orgId, Identity idn, String kind, Instant now) {
+    /**
+     * Sync one identity in its own transaction while holding its {@code member_identities} row
+     * lock, so the API and the headless {@link CalendarSyncJob} never sync the same calendar at the
+     * same time, even from different processes. Empty when another sync holds the lock or the
+     * identity is no longer active.
+     */
+    public Optional<SyncRun> syncIdentity(String orgId, Identity idn, String kind, Instant now) {
+        return Objects.requireNonNull(
+                tx.execute(
+                        status -> {
+                            if (!identities.lockForSync(idn.id())) return Optional.empty();
+                            return identities
+                                    .findById(orgId, idn.memberId(), idn.id())
+                                    .filter(current -> "ACTIVE".equals(current.status()))
+                                    .flatMap(
+                                            current ->
+                                                    members.findById(current.memberId())
+                                                            .filter(
+                                                                    owner ->
+                                                                            "ACTIVE"
+                                                                                    .equals(
+                                                                                            owner
+                                                                                                    .status()))
+                                                            .map(
+                                                                    owner ->
+                                                                            syncLocked(
+                                                                                    orgId, current,
+                                                                                    owner, kind,
+                                                                                    now)));
+                        }));
+    }
+
+    private SyncRun syncLocked(String orgId, Identity idn, Member owner, String kind, Instant now) {
         CalendarProvider provider = providers.get(idn.provider());
         String runId = Ids.fresh("run");
-        String runKind = idn.syncToken() == null ? "initial" : kind;
+        String runKind = idn.lastSyncAt() == null ? "initial" : kind;
         SyncRun running =
                 new SyncRun(runId, idn.id(), runKind, now, null, "running", 0, 0, 0, 0, 0, null);
         runs.insert(orgId, running);
@@ -125,8 +144,13 @@ public class SyncService {
             identities.recordError(idn.id(), failed.error(), false, now);
             return failed;
         }
-        Member owner = members.findById(idn.memberId()).orElseThrow();
         try {
+            if ("google".equals(idn.provider())
+                    && !GoogleOAuthClientImpl.hasLeastPrivilegeCalendarGrant(idn.scopes()))
+                throw new CalendarProvider.CalendarAccessException(
+                        "Re-link Google Calendar to grant the current read-only event permission.",
+                        true,
+                        null);
             CalendarProvider.Page page =
                     provider.fetch(
                             new CalendarProvider.IdentityRef(
@@ -137,8 +161,9 @@ public class SyncService {
                                     idn.syncToken()),
                             owner,
                             now);
-            if (page.fullResync()) identities.clearSyncToken(idn.id());
             Counters c = ingest(orgId, idn, owner, page.events(), runId, now);
+            if (page.completeWindow() != null)
+                c.updated += reconcileWindow(orgId, idn.id(), page, runId, now);
             identities.recordSync(idn.id(), page.nextSyncToken(), now);
             return finish(
                     running,
@@ -161,6 +186,34 @@ public class SyncService {
         }
     }
 
+    private int reconcileWindow(
+            String orgId,
+            String identityId,
+            CalendarProvider.Page page,
+            String runId,
+            Instant now) {
+        Set<String> seen = new HashSet<>();
+        page.events().forEach(event -> seen.add(event.providerEventId()));
+        var window = page.completeWindow();
+        int updated = 0;
+        for (var old :
+                events.findActiveInWindow(orgId, identityId, window.from(), window.until())) {
+            if (seen.contains(old.providerEventId())) continue;
+            events.markCancelled(orgId, old.id(), runId, now);
+            candidates
+                    .findByEvent(old.id())
+                    .ifPresent(
+                            candidate ->
+                                    ops.reanalyzeCandidate(
+                                            orgId,
+                                            candidate,
+                                            events.findById(old.id()).orElseThrow(),
+                                            now));
+            updated++;
+        }
+        return updated;
+    }
+
     private static final class Counters {
         int added, updated, unchanged, candidates;
     }
@@ -177,7 +230,8 @@ public class SyncService {
             CalendarEvent next = EventFingerprint.toCalendarEvent(p, idn.id(), owner.id());
             var existing = events.findById(next.id());
             if (existing.isPresent()) {
-                if (Objects.equals(existing.get().etag(), next.etag())) {
+                if (Objects.equals(existing.get().etag(), next.etag())
+                        && Objects.equals(existing.get().status(), next.status())) {
                     c.unchanged++;
                     continue;
                 }
@@ -190,39 +244,11 @@ public class SyncService {
             }
             c.added++;
             events.upsert(orgId, next, p.raw(), runId, now);
-            String candidateId =
-                    EventFingerprint.candidateIdFor(owner.id(), next.providerEventId());
-            SuggestionEngine.Result result =
-                    SuggestionEngine.analyze(
-                            next, candidateId, contexts.forMember(orgId, owner.id()), json);
-            List<CalendarEvent> ownerEvents = events.findByOwner(owner.id());
-            CalendarEvent dup =
-                    next.cancelled() ? null : EventFingerprint.findDuplicate(next, ownerEvents);
-            String dupCandidate =
-                    dup == null
-                            ? null
-                            : candidates
-                                    .findByEvent(dup.id())
-                                    .filter(x -> !"dismissed".equals(x.status()))
-                                    .map(Candidate::id)
-                                    .orElse(null);
-            people.insertMissing(orgId, result.newPeople(), now);
-            candidates.upsert(
+            ops.createCandidate(
                     orgId,
-                    new Candidate(
-                            candidateId,
-                            next.id(),
-                            owner.id(),
-                            result.classification(),
-                            dupCandidate,
-                            "open",
-                            null,
-                            result.redactedText(),
-                            result.redactions(),
-                            now,
-                            now));
-            for (Suggestion s : result.suggestions())
-                if (!suggestions.exists(s.id())) suggestions.insert(orgId, s, now);
+                    next,
+                    EventFingerprint.candidateIdFor(owner.id(), next.providerEventId()),
+                    now);
             c.candidates++;
         }
         return c;

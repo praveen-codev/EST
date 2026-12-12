@@ -1,5 +1,7 @@
 package com.cognition.est.domain.repo;
 
+import static com.cognition.est.app.db.JdbcValues.timestamp;
+
 import com.cognition.est.domain.model.SyncRun;
 import java.util.List;
 import org.springframework.jdbc.core.RowMapper;
@@ -33,10 +35,11 @@ public class SyncRunRepository {
     private static final String SELECT =
             "select id, identity_id, kind, started_at, finished_at, status, events_seen, events_new, events_updated, events_unchanged, candidates_created, error from calendar_sync_runs";
 
-    public List<SyncRun> findRecentForMember(String memberId, int limit) {
+    public List<SyncRun> findRecentForMember(String orgId, String memberId, int limit) {
         return jdbc.sql(
                         SELECT
-                                + " where identity_id in (select id from member_identities where member_id = :m) order by started_at desc limit :n")
+                                + " where organization_id = :org and identity_id in (select id from member_identities where organization_id = :org and member_id = :m) order by started_at desc limit :n")
+                .param("org", orgId)
                 .param("m", memberId)
                 .param("n", limit)
                 .query(MAPPER)
@@ -53,8 +56,8 @@ public class SyncRunRepository {
                 .param("org", orgId)
                 .param("identity", r.identityId())
                 .param("kind", r.kind())
-                .param("started", r.startedAt())
-                .param("finished", r.finishedAt())
+                .param("started", timestamp(r.startedAt()))
+                .param("finished", timestamp(r.finishedAt()))
                 .param("status", r.status())
                 .param("seen", r.eventsSeen())
                 .param("new", r.eventsNew())
@@ -68,7 +71,7 @@ public class SyncRunRepository {
     public void finish(SyncRun r) {
         jdbc.sql(
                         "update calendar_sync_runs set finished_at = :finished, status = :status, events_seen = :seen, events_new = :new, events_updated = :updated, events_unchanged = :unchanged, candidates_created = :created, error = :error where id = :id")
-                .param("finished", r.finishedAt())
+                .param("finished", timestamp(r.finishedAt()))
                 .param("status", r.status())
                 .param("seen", r.eventsSeen())
                 .param("new", r.eventsNew())

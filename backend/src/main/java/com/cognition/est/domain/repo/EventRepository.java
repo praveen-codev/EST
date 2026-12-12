@@ -1,5 +1,8 @@
 package com.cognition.est.domain.repo;
 
+import static com.cognition.est.app.db.JdbcValues.json;
+import static com.cognition.est.app.db.JdbcValues.timestamp;
+
 import com.cognition.est.domain.model.Attendee;
 import com.cognition.est.domain.model.CalendarEvent;
 import java.time.Instant;
@@ -87,9 +90,12 @@ public class EventRepository {
         };
     }
 
-    public List<CalendarEvent> findByOwner(String ownerMemberId) {
+    public List<CalendarEvent> findByOwner(String orgId, String ownerMemberId) {
         return withAttendees(
-                jdbc.sql(SELECT + " where owner_member_id = :m order by start_at")
+                jdbc.sql(
+                                SELECT
+                                        + " where organization_id = :org and owner_member_id = :m order by start_at")
+                        .param("org", orgId)
                         .param("m", ownerMemberId)
                         .query((rs, i) -> row(rs))
                         .list());
@@ -101,6 +107,36 @@ public class EventRepository {
                         .param("org", orgId)
                         .query((rs, i) -> row(rs))
                         .list());
+    }
+
+    public List<CalendarEvent> findActiveInWindow(
+            String orgId, String identityId, Instant from, Instant until) {
+        return withAttendees(
+                jdbc.sql(
+                                SELECT
+                                        + """
+                                         where organization_id = :org and identity_id = :identity
+                                           and end_at > :from and start_at < :until and status <> 'cancelled'
+                                        """)
+                        .param("org", orgId)
+                        .param("identity", identityId)
+                        .param("from", timestamp(from))
+                        .param("until", timestamp(until))
+                        .query((rs, i) -> row(rs))
+                        .list());
+    }
+
+    public void markCancelled(String orgId, String id, String runId, Instant now) {
+        jdbc.sql(
+                        """
+                        update calendar_events set status = 'cancelled', last_seen_run_id = :run, updated_at = :now
+                        where organization_id = :org and id = :id
+                        """)
+                .param("org", orgId)
+                .param("id", id)
+                .param("run", runId)
+                .param("now", timestamp(now))
+                .update();
     }
 
     public Optional<CalendarEvent> findById(String id) {
@@ -146,16 +182,16 @@ public class EventRepository {
                         .param("desc", e.description())
                         .param("loc", e.location())
                         .param("conf", e.conferencing())
-                        .param("start", e.start())
-                        .param("end", e.end())
+                        .param("start", timestamp(e.start()))
+                        .param("end", timestamp(e.end()))
                         .param("tz", e.timeZone())
                         .param("org_email", e.organizerEmail())
                         .param("etag", e.etag())
                         .param("hash", e.contentHash())
                         .param("status", e.status())
-                        .param("raw", raw)
+                        .param("raw", json(raw))
                         .param("run", runId)
-                        .param("now", now)
+                        .param("now", timestamp(now))
                         .param("id", e.id())
                         .update();
         if (updated == 0) {
@@ -175,16 +211,16 @@ public class EventRepository {
                     .param("desc", e.description())
                     .param("loc", e.location())
                     .param("conf", e.conferencing())
-                    .param("start", e.start())
-                    .param("end", e.end())
+                    .param("start", timestamp(e.start()))
+                    .param("end", timestamp(e.end()))
                     .param("tz", e.timeZone())
                     .param("org_email", e.organizerEmail())
                     .param("etag", e.etag())
                     .param("hash", e.contentHash())
                     .param("status", e.status())
-                    .param("raw", raw)
+                    .param("raw", json(raw))
                     .param("run", runId)
-                    .param("now", now)
+                    .param("now", timestamp(now))
                     .update();
         }
         jdbc.sql("delete from calendar_event_attendees where event_id = :id")

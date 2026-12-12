@@ -1,5 +1,8 @@
 package com.cognition.est.domain.repo;
 
+import static com.cognition.est.app.db.JdbcValues.json;
+import static com.cognition.est.app.db.JdbcValues.timestamp;
+
 import com.cognition.est.domain.model.Candidate;
 import com.cognition.est.domain.model.Classification;
 import java.math.BigDecimal;
@@ -42,8 +45,9 @@ public class CandidateRepository {
     private static final String SELECT =
             "select id, event_id, owner_member_id, score, bucket, reasons, duplicate_of_candidate_id, status, session_id, redacted_text, redactions, created_at, updated_at from candidates";
 
-    public List<Candidate> findByOwner(String ownerMemberId) {
-        return jdbc.sql(SELECT + " where owner_member_id = :m")
+    public List<Candidate> findByOwner(String orgId, String ownerMemberId) {
+        return jdbc.sql(SELECT + " where organization_id = :org and owner_member_id = :m")
+                .param("org", orgId)
                 .param("m", ownerMemberId)
                 .query(mapper())
                 .list();
@@ -87,13 +91,13 @@ public class CandidateRepository {
                 """)
                         .param("score", BigDecimal.valueOf(c.classification().score()))
                         .param("bucket", c.classification().bucket())
-                        .param("reasons", json.write(c.classification().reasons()))
+                        .param("reasons", json(json.write(c.classification().reasons())))
                         .param("dup", c.duplicateOfCandidateId())
                         .param("status", c.status())
                         .param("session", c.sessionId())
                         .param("text", c.redactedText())
-                        .param("red", json.write(c.redactions()))
-                        .param("updated", c.updatedAt())
+                        .param("red", json(json.write(c.redactions())))
+                        .param("updated", timestamp(c.updatedAt()))
                         .param("id", c.id())
                         .update();
         if (n == 0) {
@@ -108,14 +112,14 @@ public class CandidateRepository {
                     .param("owner", c.ownerMemberId())
                     .param("score", BigDecimal.valueOf(c.classification().score()))
                     .param("bucket", c.classification().bucket())
-                    .param("reasons", json.write(c.classification().reasons()))
+                    .param("reasons", json(json.write(c.classification().reasons())))
                     .param("dup", c.duplicateOfCandidateId())
                     .param("status", c.status())
                     .param("session", c.sessionId())
                     .param("text", c.redactedText())
-                    .param("red", json.write(c.redactions()))
-                    .param("created", c.createdAt())
-                    .param("updated", c.updatedAt())
+                    .param("red", json(json.write(c.redactions())))
+                    .param("created", timestamp(c.createdAt()))
+                    .param("updated", timestamp(c.updatedAt()))
                     .update();
         }
     }
@@ -125,7 +129,7 @@ public class CandidateRepository {
                         "update candidates set status = :s, session_id = :session, updated_at = :now where id = :id")
                 .param("s", status)
                 .param("session", sessionId)
-                .param("now", now)
+                .param("now", timestamp(now))
                 .param("id", id)
                 .update();
     }
