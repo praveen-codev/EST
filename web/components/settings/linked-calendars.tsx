@@ -1,6 +1,6 @@
 "use client";
 
-import { useSearchParams } from "next/navigation";
+import { usePathname, useRouter, useSearchParams } from "next/navigation";
 import { useEffect, useState } from "react";
 import { AlertTriangle, CalendarPlus, CheckCircle2, Link2Off, RefreshCw } from "lucide-react";
 import { toast } from "sonner";
@@ -19,6 +19,8 @@ import { fmtAgo } from "@/lib/format";
 export function LinkedCalendars() {
   const hydrated = useHydrated();
   const params = useSearchParams();
+  const pathname = usePathname();
+  const router = useRouter();
   const identities = useStore((s) => s.identities);
   const load = useStore((s) => s.load);
   const syncNow = useStore((s) => s.syncNow);
@@ -30,12 +32,28 @@ export function LinkedCalendars() {
   useEffect(() => {
     const linked = params.get("linked");
     const error = params.get("error");
-    if (linked) {
-      toast.success("Calendar linked", { id: `linked-${linked}`, description: "The first import has run; new events are in your inbox." });
+    if (error) {
+      toast.error("Linking failed", { id: "link-error", description: error });
+    } else if (linked) {
+      const rawCount = params.get("initialImport");
+      const count = rawCount !== null && /^\d+$/.test(rawCount) ? Number(rawCount) : null;
+      const description = count === null
+        ? "The initial sync did not complete. You can sync again from Settings."
+        : count === 0
+          ? "No new calendar events were imported."
+          : `Imported ${count} new calendar event${count === 1 ? "" : "s"}.`;
+      toast.success("Calendar linked", { id: `linked-${linked}`, description });
       void load();
     }
-    if (error) toast.error("Linking failed", { id: "link-error", description: error });
-  }, [params, load]);
+    if (params.has("linked") || params.has("error") || params.has("initialImport")) {
+      const remaining = new URLSearchParams(params);
+      remaining.delete("linked");
+      remaining.delete("error");
+      remaining.delete("initialImport");
+      const query = remaining.toString();
+      router.replace(pathname + (query ? `?${query}` : "") + window.location.hash, { scroll: false });
+    }
+  }, [params, pathname, router, load]);
 
   const startLink = async () => {
     setBusy("link");
@@ -127,7 +145,7 @@ export function LinkedCalendars() {
       )}
 
       <p className="mt-8 text-[11px] text-muted-foreground">
-        {mock ? "Local profile: “Google” is simulated; linking creates a partner account instantly." : "Scopes requested: calendar.readonly, calendar.events.readonly, openid email profile. Refresh tokens are encrypted at rest and revoked at Google when you unlink."}
+        {mock ? "Local profile: “Google” is simulated; linking creates a partner account instantly." : "Scopes requested: calendar.events.readonly, openid, email, profile. Refresh tokens are encrypted at rest and revoked at Google when you unlink."}
       </p>
     </div>
   );

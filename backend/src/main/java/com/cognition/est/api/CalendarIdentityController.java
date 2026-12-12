@@ -102,10 +102,17 @@ public class CalendarIdentityController {
         try {
             IdentityService.LinkResult r = service.completeLink(code, state, Instant.now());
             // First import right away so the user sees events without waiting for an offline job.
-            identities
-                    .findById(r.orgId(), r.memberId(), r.identityId())
-                    .ifPresent(idn -> sync.syncIdentity(r.orgId(), idn, "initial", Instant.now()));
-            return redirect(web + "?linked=" + enc(r.identityId()), true);
+            String initialImport =
+                    identities
+                            .findById(r.orgId(), r.memberId(), r.identityId())
+                            .flatMap(
+                                    idn ->
+                                            sync.syncIdentity(
+                                                    r.orgId(), idn, "initial", Instant.now()))
+                            .filter(run -> "ok".equals(run.status()))
+                            .map(run -> "&initialImport=" + run.eventsNew())
+                            .orElse("");
+            return redirect(web + "?linked=" + enc(r.identityId()) + initialImport, true);
         } catch (IllegalArgumentException | CalendarProvider.CalendarAccessException e) {
             log.info("calendar link failed: {}", e.getClass().getSimpleName());
             return redirect(

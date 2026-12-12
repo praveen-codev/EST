@@ -179,7 +179,9 @@ class IdentityLinkTest {
                         .getResponse()
                         .getHeader("Location");
         assertThat(redirect).startsWith("http://localhost:3100/settings/calendars?linked=");
-        String identityId = redirect.substring(redirect.indexOf("linked=") + 7);
+        var callbackParams = UriComponentsBuilder.fromUriString(redirect).build().getQueryParams();
+        String identityId = callbackParams.getFirst("linked");
+        assertThat(callbackParams.getFirst("initialImport")).isEqualTo("0");
         assertThat(jdbc.sql("select count(*) from oauth_link_states").query(Integer.class).single())
                 .isZero();
         mvc.perform(
