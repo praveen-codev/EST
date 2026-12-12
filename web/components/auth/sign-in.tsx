@@ -4,10 +4,11 @@ import Script from "next/script";
 import { useRouter, useSearchParams } from "next/navigation";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { Sparkles } from "lucide-react";
-import { Badge } from "@/components/ui/badge";
+import { TrackBadge } from "@/components/common/track-badge";
 import { Button } from "@/components/ui/button";
 import { useAuth } from "@/lib/api/auth";
 import { API_URL } from "@/lib/api/client";
+import type { Features } from "@/lib/domain/state";
 
 const PERSONAS = ["alex@cognition.ai", "priya@cognition.ai", "marcus@cognition.ai", "sofia@cognition.ai", "dana@cognition.ai"];
 
@@ -27,7 +28,7 @@ export function SignIn() {
   const signInWithGoogle = useAuth((s) => s.signInWithGoogle);
   const devLogin = useAuth((s) => s.devLogin);
   const buttonRef = useRef<HTMLDivElement>(null);
-  const [features, setFeatures] = useState<{ track: "prod" | "sandbox"; calendarSyncEnabled: boolean; devMode: boolean; googleClientId: string } | null>(null);
+  const [features, setFeatures] = useState<(Pick<Features, "track" | "calendarSyncEnabled" | "devMode"> & { googleClientId: string }) | null>(null);
   const clientId = features?.googleClientId || process.env.NEXT_PUBLIC_GOOGLE_CLIENT_ID || "";
 
   useEffect(() => {
@@ -62,11 +63,7 @@ export function SignIn() {
         </div>
         <div className="flex items-center justify-between gap-3">
           <h1 className="text-xl font-semibold">Enablement Session Tracker</h1>
-          {features && (
-            <Badge variant="outline" className={features.track === "sandbox" ? "border-warning/40 text-warning" : "border-success/40 text-success"}>
-              {features.track === "sandbox" ? "Sandbox" : "Production"}
-            </Badge>
-          )}
+          {features && <TrackBadge track={features.track} />}
         </div>
         <p className="mt-1 text-sm text-muted-foreground">Sign in with your work Google account. Your calendar is read, never written.</p>
         {features?.track === "sandbox" && (

@@ -2,7 +2,7 @@
 
 import { usePathname } from "next/navigation";
 import { Search } from "lucide-react";
-import { Badge } from "@/components/ui/badge";
+import { TrackBadge } from "@/components/common/track-badge";
 import { Button } from "@/components/ui/button";
 import { Kbd, KbdGroup } from "@/components/ui/kbd";
 import { useStore } from "@/lib/domain/store";
@@ -21,7 +21,6 @@ const TITLES: Array<[string, string, string]> = [
 export function Topbar({ onOpenPalette }: { onOpenPalette: () => void }) {
   const pathname = usePathname();
   const track = useStore((s) => s.features.track);
-  const trackName = { prod: "Production", sandbox: "Sandbox", "calendar-sandbox": "Calendar Sandbox" }[track];
   const [, title, subtitle] = TITLES.find(([p]) => pathname.startsWith(p)) ?? ["", "Today", "Your sessions for today, ready for feedback."];
   return (
     <header className="glass sticky top-0 z-30 flex h-14 shrink-0 items-center gap-3 border-b border-border/60 px-5">
@@ -30,12 +29,7 @@ export function Topbar({ onOpenPalette }: { onOpenPalette: () => void }) {
         {subtitle && <p className="hidden truncate text-[11px] text-muted-foreground md:block">{subtitle}</p>}
       </div>
       <div className="flex shrink-0 items-center gap-2">
-        <Badge
-          variant="outline"
-          className={track === "prod" ? "border-success/40 text-success" : "border-warning/40 text-warning"}
-        >
-          {trackName}
-        </Badge>
+        <TrackBadge track={track} />
         <SyncPill />
         <Button variant="outline" size="sm" className="hidden gap-2 text-muted-foreground md:inline-flex" onClick={onOpenPalette}>
           <Search data-icon="inline-start" />
