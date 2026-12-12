@@ -9,6 +9,7 @@ import com.cognition.est.audit.AuditRepository;
 import com.cognition.est.domain.model.Identity;
 import com.cognition.est.domain.model.Ids;
 import com.cognition.est.domain.repo.IdentityRepository;
+import com.cognition.est.domain.repo.MemberRepository;
 import java.nio.charset.StandardCharsets;
 import java.security.MessageDigest;
 import java.security.SecureRandom;
@@ -33,6 +34,7 @@ public class IdentityService {
 
     private final GoogleOAuthClient oauth;
     private final IdentityRepository identities;
+    private final MemberRepository members;
     private final TokenCrypto crypto;
     private final JdbcClient jdbc;
     private final AuditRepository audit;
@@ -42,24 +44,31 @@ public class IdentityService {
     public IdentityService(
             GoogleOAuthClient oauth,
             IdentityRepository identities,
+            MemberRepository members,
             TokenCrypto crypto,
             JdbcClient jdbc,
             AuditRepository audit,
             EstProperties props) {
         this.oauth = oauth;
         this.identities = identities;
+        this.members = members;
         this.crypto = crypto;
         this.jdbc = jdbc;
         this.audit = audit;
         this.props = props;
     }
 
-    public List<Identity> list(String memberId) {
-        return identities.findByMember(memberId).stream().map(Identity::withoutSyncToken).toList();
+    public List<Identity> list(String orgId, String memberId) {
+        return identities.findByMember(orgId, memberId).stream()
+                .map(Identity::withoutSyncToken)
+                .toList();
     }
 
     @Transactional
-    public String startLink(String memberId, Instant now) {
+    public String startLink(String orgId, String memberId, Instant now) {
+        members.findById(memberId)
+                .filter(m -> m.orgId().equals(orgId))
+                .orElseThrow(() -> new NotFoundException("No member " + memberId));
         String state = random();
         String verifier = random() + random();
         String challenge =
@@ -80,7 +89,7 @@ public class IdentityService {
         return oauth.authorizationUrl(state, challenge);
     }
 
-    public record LinkResult(String identityId, String memberId) {}
+    public record LinkResult(String identityId, String orgId, String memberId) {}
 
     /**
      * Called from the public callback: validates state, exchanges the code, stores the identity.
@@ -92,7 +101,7 @@ public class IdentityService {
             throw new IllegalArgumentException("Missing code or state");
         var row =
                 jdbc.sql(
-                                "select member_id, pkce_verifier_enc, pkce_verifier_iv, expires_at from oauth_link_states where state_hash = :h")
+                                "select member_id, pkce_verifier_enc, pkce_verifier_iv, expires_at, organization_id from oauth_link_states join members on members.id = oauth_link_states.member_id where state_hash = :h")
                         .param("h", sha256Hex(state))
                         .query(
                                 (rs, i) ->
@@ -100,7 +109,8 @@ public class IdentityService {
                                             rs.getString(1),
                                             rs.getString(2),
                                             rs.getString(3),
-                                            rs.getTimestamp(4).toInstant()
+                                            rs.getTimestamp(4).toInstant(),
+                                            rs.getString(5)
                                         })
                         .optional()
                         .orElseThrow(
@@ -113,6 +123,7 @@ public class IdentityService {
         if (((Instant) row[3]).isBefore(now))
             throw new IllegalArgumentException("Link request expired; start again");
         String memberId = (String) row[0];
+        String orgId = (String) row[4];
         String verifier =
                 crypto.decrypt(new TokenCrypto.Encrypted((String) row[1], (String) row[2]));
         GoogleOAuthClient.Tokens tokens = oauth.exchangeCode(code, verifier);
@@ -123,7 +134,7 @@ public class IdentityService {
                     null);
         String provider = props.google().mock() ? "mock" : "google";
         TokenCrypto.Encrypted enc = crypto.encrypt(tokens.refreshToken());
-        var existing = identities.findByMemberAndEmail(memberId, provider, tokens.email());
+        var existing = identities.findByMemberAndEmail(orgId, memberId, provider, tokens.email());
         String id;
         if (existing.isPresent()) {
             id = existing.get().id();
@@ -136,7 +147,7 @@ public class IdentityService {
         } else {
             id = Ids.fresh("idn");
             identities.insert(
-                    "org_cognition",
+                    orgId,
                     new Identity(
                             id,
                             memberId,
@@ -153,21 +164,20 @@ public class IdentityService {
                     now);
         }
         audit.record(
-                "org_cognition",
+                orgId,
                 memberId,
                 "identity.linked",
                 "identity",
                 id,
                 Map.of("email", tokens.email(), "provider", provider));
-        return new LinkResult(id, memberId);
+        return new LinkResult(id, orgId, memberId);
     }
 
     @Transactional
-    public void unlink(String memberId, String identityId, Instant now) {
+    public void unlink(String orgId, String memberId, String identityId, Instant now) {
         Identity idn =
                 identities
-                        .findById(identityId)
-                        .filter(i -> i.memberId().equals(memberId))
+                        .findById(orgId, memberId, identityId)
                         .orElseThrow(
                                 () -> new NotFoundException("No linked calendar " + identityId));
         identities
@@ -184,12 +194,14 @@ public class IdentityService {
                             }
                         });
         jdbc.sql(
-                        "update member_identities set refresh_token_enc = null, refresh_token_iv = null, sync_token = null, status = 'DISABLED', updated_at = :now where id = :id")
+                        "update member_identities set refresh_token_enc = null, refresh_token_iv = null, sync_token = null, status = 'DISABLED', updated_at = :now where organization_id = :org and member_id = :m and id = :id")
+                .param("org", orgId)
+                .param("m", memberId)
                 .param("now", timestamp(now))
                 .param("id", identityId)
                 .update();
         audit.record(
-                "org_cognition",
+                orgId,
                 memberId,
                 "identity.unlinked",
                 "identity",

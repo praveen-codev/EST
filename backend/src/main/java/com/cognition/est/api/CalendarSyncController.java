@@ -41,8 +41,8 @@ public class CalendarSyncController {
 
     @GetMapping("/sync-runs")
     public List<SyncRun> runs(@RequestParam(defaultValue = "20") int limit) {
-        return runs.findRecentForMember(
-                Principal.current().memberId(), Math.min(100, Math.max(1, limit)));
+        Principal p = Principal.current();
+        return runs.findRecentForMember(p.orgId(), p.memberId(), Math.min(100, Math.max(1, limit)));
     }
 
     private void requireDirectSync() {

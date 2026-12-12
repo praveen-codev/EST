@@ -36,8 +36,11 @@ public class IdentityRepository {
     private static final String SELECT =
             "select id, member_id, provider, provider_sub, email, display_name, scopes, status, last_sync_at, last_error, sync_token from member_identities";
 
-    public List<Identity> findByMember(String memberId) {
-        return jdbc.sql(SELECT + " where member_id = :m order by created_at")
+    public List<Identity> findByMember(String orgId, String memberId) {
+        return jdbc.sql(
+                        SELECT
+                                + " where organization_id = :org and member_id = :m order by created_at")
+                .param("org", orgId)
                 .param("m", memberId)
                 .query(MAPPER)
                 .list();
@@ -52,8 +55,13 @@ public class IdentityRepository {
                 .list();
     }
 
-    public Optional<Identity> findById(String id) {
-        return jdbc.sql(SELECT + " where id = :id").param("id", id).query(MAPPER).optional();
+    public Optional<Identity> findById(String orgId, String memberId, String id) {
+        return jdbc.sql(SELECT + " where organization_id = :org and member_id = :m and id = :id")
+                .param("org", orgId)
+                .param("m", memberId)
+                .param("id", id)
+                .query(MAPPER)
+                .optional();
     }
 
     /**
@@ -68,8 +76,12 @@ public class IdentityRepository {
                 .isPresent();
     }
 
-    public Optional<Identity> findByMemberAndEmail(String memberId, String provider, String email) {
-        return jdbc.sql(SELECT + " where member_id = :m and provider = :p and lower(email) = :e")
+    public Optional<Identity> findByMemberAndEmail(
+            String orgId, String memberId, String provider, String email) {
+        return jdbc.sql(
+                        SELECT
+                                + " where organization_id = :org and member_id = :m and provider = :p and lower(email) = :e")
+                .param("org", orgId)
                 .param("m", memberId)
                 .param("p", provider)
                 .param("e", email.toLowerCase())

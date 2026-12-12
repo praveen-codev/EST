@@ -54,7 +54,8 @@ public class CalendarIdentityController {
     @GetMapping
     @Operation(summary = "Google accounts linked by the caller (no token material)")
     public List<Identity> list() {
-        return service.list(Principal.current().memberId());
+        Principal p = Principal.current();
+        return service.list(p.orgId(), p.memberId());
     }
 
     @PostMapping("/link/start")
@@ -63,9 +64,9 @@ public class CalendarIdentityController {
                     "Begin linking another Google account (authorization code + PKCE, offline access)")
     public Map<String, String> start() {
         requireDirectSync();
+        Principal p = Principal.current();
         return Map.of(
-                "authorizationUrl",
-                service.startLink(Principal.current().memberId(), Instant.now()));
+                "authorizationUrl", service.startLink(p.orgId(), p.memberId(), Instant.now()));
     }
 
     @GetMapping("/link/callback")
@@ -86,11 +87,8 @@ public class CalendarIdentityController {
             IdentityService.LinkResult r = service.completeLink(code, state, Instant.now());
             // First import right away so the user sees events without waiting for an offline job.
             identities
-                    .findById(r.identityId())
-                    .ifPresent(
-                            idn ->
-                                    sync.syncIdentity(
-                                            "org_cognition", idn, "initial", Instant.now()));
+                    .findById(r.orgId(), r.memberId(), r.identityId())
+                    .ifPresent(idn -> sync.syncIdentity(r.orgId(), idn, "initial", Instant.now()));
             return redirect(web + "?linked=" + enc(r.identityId()));
         } catch (IllegalArgumentException | CalendarProvider.CalendarAccessException e) {
             log.info("calendar link failed: {}", e.getMessage());
@@ -103,7 +101,8 @@ public class CalendarIdentityController {
     @Operation(summary = "Unlink: revoke at Google, wipe the token, keep imported evidence")
     public void unlink(@PathVariable String id) {
         requireDirectSync();
-        service.unlink(Principal.current().memberId(), id, Instant.now());
+        Principal p = Principal.current();
+        service.unlink(p.orgId(), p.memberId(), id, Instant.now());
     }
 
     private void requireDirectSync() {

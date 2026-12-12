@@ -49,13 +49,15 @@ public class InboxController {
     @PostMapping("/candidates/{id}/dismiss")
     @ResponseStatus(HttpStatus.NO_CONTENT)
     public void dismiss(@PathVariable String id) {
-        ops.dismissCandidate(Principal.current().orgId(), id, Instant.now());
+        Principal p = Principal.current();
+        ops.dismissCandidate(p.orgId(), id, p.memberId(), Instant.now());
     }
 
     @PostMapping("/candidates/{id}/restore")
     @ResponseStatus(HttpStatus.NO_CONTENT)
     public void restore(@PathVariable String id) {
-        ops.restoreCandidate(Principal.current().orgId(), id, Instant.now());
+        Principal p = Principal.current();
+        ops.restoreCandidate(p.orgId(), id, p.memberId(), Instant.now());
     }
 
     @PostMapping("/candidates/{id}/merge")

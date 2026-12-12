@@ -45,8 +45,9 @@ public class CandidateRepository {
     private static final String SELECT =
             "select id, event_id, owner_member_id, score, bucket, reasons, duplicate_of_candidate_id, status, session_id, redacted_text, redactions, created_at, updated_at from candidates";
 
-    public List<Candidate> findByOwner(String ownerMemberId) {
-        return jdbc.sql(SELECT + " where owner_member_id = :m")
+    public List<Candidate> findByOwner(String orgId, String ownerMemberId) {
+        return jdbc.sql(SELECT + " where organization_id = :org and owner_member_id = :m")
+                .param("org", orgId)
                 .param("m", ownerMemberId)
                 .query(mapper())
                 .list();

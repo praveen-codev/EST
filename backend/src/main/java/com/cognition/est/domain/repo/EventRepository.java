@@ -90,9 +90,12 @@ public class EventRepository {
         };
     }
 
-    public List<CalendarEvent> findByOwner(String ownerMemberId) {
+    public List<CalendarEvent> findByOwner(String orgId, String ownerMemberId) {
         return withAttendees(
-                jdbc.sql(SELECT + " where owner_member_id = :m order by start_at")
+                jdbc.sql(
+                                SELECT
+                                        + " where organization_id = :org and owner_member_id = :m order by start_at")
+                        .param("org", orgId)
                         .param("m", ownerMemberId)
                         .query((rs, i) -> row(rs))
                         .list());
