@@ -1,19 +1,27 @@
 package com.cognition.est.calendar;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.argThat;
+import static org.mockito.ArgumentMatchers.eq;
+import static org.mockito.Mockito.doReturn;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.delete;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
 import com.cognition.est.app.crypto.TokenCrypto;
+import jakarta.servlet.http.Cookie;
 import java.net.URI;
+import java.time.Instant;
+import java.util.List;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.boot.webmvc.test.autoconfigure.AutoConfigureMockMvc;
 import org.springframework.jdbc.core.simple.JdbcClient;
 import org.springframework.test.context.ActiveProfiles;
+import org.springframework.test.context.bean.override.mockito.MockitoSpyBean;
 import org.springframework.test.web.servlet.MockMvc;
 import org.springframework.web.util.UriComponentsBuilder;
 import tools.jackson.databind.JsonNode;
@@ -33,7 +41,69 @@ class IdentityLinkTest {
     @Autowired MockMvc mvc;
     @Autowired JdbcClient jdbc;
     @Autowired TokenCrypto crypto;
+    @Autowired SyncService sync;
+    @MockitoSpyBean MockCalendarProvider mockProvider;
     private static final JsonMapper JSON = JsonMapper.shared();
+
+    @Test
+    void completeWindowWithdrawsMissingEvidenceButKeepsEvidenceOutsideTheWindow() throws Exception {
+        String memberId = "mem_alex";
+        Instant now = Instant.now();
+        var range = new CalendarProvider.Window(now.minusSeconds(60), now.plusSeconds(600));
+        var meeting =
+                new ProviderEvent(
+                        "rolling-window-meeting",
+                        null,
+                        "Test meeting",
+                        "",
+                        null,
+                        null,
+                        now.plusSeconds(100),
+                        now.plusSeconds(200),
+                        "UTC",
+                        null,
+                        List.of(),
+                        "original",
+                        "confirmed",
+                        null);
+        var historical =
+                new ProviderEvent(
+                        "historical-meeting",
+                        null,
+                        "Historical test meeting",
+                        "",
+                        null,
+                        null,
+                        now.minusSeconds(500),
+                        now.minusSeconds(300),
+                        "UTC",
+                        null,
+                        List.of(),
+                        "original",
+                        "confirmed",
+                        null);
+        doReturn(
+                        new CalendarProvider.Page(List.of(meeting, historical), null, null),
+                        new CalendarProvider.Page(List.of(), null, range),
+                        new CalendarProvider.Page(List.of(meeting), null, range))
+                .when(mockProvider)
+                .fetch(argThat(identity -> identity.memberId().equals(memberId)), any(), eq(now));
+
+        sync.syncMember("org_cognition", memberId, "manual", now);
+        assertThat(evidenceStatus(meeting.providerEventId())).isEqualTo("confirmed");
+        sync.syncMember("org_cognition", memberId, "manual", now);
+        assertThat(evidenceStatus(meeting.providerEventId())).isEqualTo("cancelled");
+        assertThat(evidenceStatus(historical.providerEventId())).isEqualTo("confirmed");
+        sync.syncMember("org_cognition", memberId, "manual", now);
+        assertThat(evidenceStatus(meeting.providerEventId())).isEqualTo("confirmed");
+    }
+
+    private String evidenceStatus(String providerId) {
+        return jdbc.sql("select status from calendar_events where provider_event_id = :id")
+                .param("id", providerId)
+                .query(String.class)
+                .single();
+    }
 
     @Test
     void linkPartnerAccount_tokenEncrypted_firstSyncRuns_unlinkRevokesButKeepsEvents()
@@ -55,17 +125,24 @@ class IdentityLinkTest {
                                         .getContentAsString()))
                 .hasSize(1);
 
-        String startBody =
+        var start =
                 mvc.perform(
                                 post("/api/v1/calendar/identities/link/start")
                                         .header("Authorization", auth))
                         .andExpect(status().isOk())
                         .andReturn()
-                        .getResponse()
-                        .getContentAsString();
-        URI url = URI.create(JSON.readTree(startBody).get("authorizationUrl").asString());
+                        .getResponse();
+        URI url =
+                URI.create(
+                        JSON.readTree(start.getContentAsString())
+                                .get("authorizationUrl")
+                                .asString());
         String state = UriComponentsBuilder.fromUri(url).build().getQueryParams().getFirst("state");
         assertThat(state).isNotBlank();
+        Cookie browserState = start.getCookie("est_calendar_link_state");
+        assertThat(browserState).isNotNull();
+        assertThat(browserState.getValue()).isEqualTo(state);
+        assertThat(start.getHeader("Set-Cookie")).contains("HttpOnly", "SameSite=Lax");
         assertThat(jdbc.sql("select count(*) from oauth_link_states").query(Integer.class).single())
                 .isEqualTo(1);
 
@@ -75,17 +152,28 @@ class IdentityLinkTest {
                 mvc.perform(
                                 get("/api/v1/calendar/identities/link/callback")
                                         .param("code", "mock:priya.partner@cognition.ai")
-                                        .param("state", "forged"))
+                                        .param("state", "forged")
+                                        .cookie(browserState))
                         .andExpect(status().isFound())
                         .andReturn()
                         .getResponse()
                         .getHeader("Location");
         assertThat(redirect).contains("error=");
+        mvc.perform(
+                        get("/api/v1/calendar/identities/link/callback")
+                                .param("code", "mock:priya.partner@cognition.ai")
+                                .param("state", state))
+                .andExpect(status().isFound())
+                .andExpect(
+                        result ->
+                                assertThat(result.getResponse().getHeader("Location"))
+                                        .contains("error="));
         redirect =
                 mvc.perform(
                                 get("/api/v1/calendar/identities/link/callback")
                                         .param("code", "mock:priya.partner@cognition.ai")
-                                        .param("state", state))
+                                        .param("state", state)
+                                        .cookie(browserState))
                         .andExpect(status().isFound())
                         .andReturn()
                         .getResponse()
@@ -94,6 +182,16 @@ class IdentityLinkTest {
         String identityId = redirect.substring(redirect.indexOf("linked=") + 7);
         assertThat(jdbc.sql("select count(*) from oauth_link_states").query(Integer.class).single())
                 .isZero();
+        mvc.perform(
+                        get("/api/v1/calendar/identities/link/callback")
+                                .param("code", "mock:priya.partner@cognition.ai")
+                                .param("state", state)
+                                .cookie(browserState))
+                .andExpect(status().isFound())
+                .andExpect(
+                        result ->
+                                assertThat(result.getResponse().getHeader("Location"))
+                                        .contains("error="));
 
         JsonNode list =
                 JSON.readTree(

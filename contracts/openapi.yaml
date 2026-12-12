@@ -73,7 +73,7 @@ paths:
       tags: [Me]
       security: []
       summary: Public runtime flags for the sign-in page and environment identity
-      responses: { "200": { content: { application/json: { schema: { type: object, properties: { track: { type: string, enum: [prod, sandbox] }, calendarSyncEnabled: { type: boolean }, devMode: { type: boolean }, mockGoogle: { type: boolean }, googleClientId: { type: string } } } } }, description: OK } }
+      responses: { "200": { content: { application/json: { schema: { type: object, properties: { track: { type: string, enum: [prod, sandbox, calendar-sandbox] }, calendarSyncEnabled: { type: boolean }, devMode: { type: boolean }, mockGoogle: { type: boolean }, googleClientId: { type: string } } } } }, description: OK } }
   /snapshot:
     get:
       tags: [Me]
@@ -253,25 +253,25 @@ paths:
   /calendar/identities/link/start:
     post:
       tags: [Calendar]
-      summary: Begin linking another Google account (authorization code + PKCE, offline access, calendar.readonly)
+      summary: Begin linking another Google account (authorization code + PKCE, offline access, calendar.events.readonly)
       responses: { "200": { content: { application/json: { schema: { type: object, required: [authorizationUrl], properties: { authorizationUrl: { type: string, format: uri } } } } }, description: Redirect the browser here }, "404": { description: Member not found in the caller's organization } }
   /calendar/identities/link/callback:
     get:
       tags: [Calendar]
       security: []
-      summary: Google redirects here; state is validated, tokens exchanged server-side and stored encrypted
+      summary: Google redirects here; state is bound to the initiating browser, validated and consumed once before token exchange
       parameters: [{ name: code, in: query, required: true, schema: { type: string } }, { name: state, in: query, required: true, schema: { type: string } }]
       responses: { "302": { description: Redirects to the web app settings page with `?linked=<identityId>` or `?error=` } }
   /calendar/identities/{id}:
     parameters: [{ $ref: "#/components/parameters/Id" }]
     delete:
       tags: [Calendar]
-      summary: Unlink (revokes the Google token, keeps already-imported evidence)
+      summary: Unlink (deletes the local grant, attempts Google revocation, keeps already-imported evidence)
       responses: { "204": { description: Unlinked }, "404": { description: Calendar identity not found for caller } }
   /calendar/sync:
     post:
       tags: [Calendar]
-      summary: Run an incremental sync now for all of the caller's identities (rate limited)
+      summary: Refresh the caller's linked calendar meetings now (rate limited)
       responses: { "200": { content: { application/json: { schema: { type: array, items: { $ref: "#/components/schemas/SyncRun" } } } }, description: Runs } }
   /calendar/sync-runs:
     get:
@@ -581,7 +581,7 @@ components:
       type: object
       properties:
         me: { $ref: "#/components/schemas/Member" }
-        features: { type: object, properties: { track: { type: string, enum: [prod, sandbox] }, calendarSyncEnabled: { type: boolean }, devMode: { type: boolean }, mockGoogle: { type: boolean }, scenario: { type: string, nullable: true }, remainingPages: { type: integer } } }
+        features: { type: object, properties: { track: { type: string, enum: [prod, sandbox, calendar-sandbox] }, calendarSyncEnabled: { type: boolean }, devMode: { type: boolean }, mockGoogle: { type: boolean }, scenario: { type: string, nullable: true }, remainingPages: { type: integer } } }
         members: { type: array, items: { $ref: "#/components/schemas/Member" } }
         clients: { type: array, items: { $ref: "#/components/schemas/Client" } }
         teams: { type: array, items: { $ref: "#/components/schemas/Team" } }

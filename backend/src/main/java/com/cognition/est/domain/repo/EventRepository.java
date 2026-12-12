@@ -109,6 +109,36 @@ public class EventRepository {
                         .list());
     }
 
+    public List<CalendarEvent> findActiveInWindow(
+            String orgId, String identityId, Instant from, Instant until) {
+        return withAttendees(
+                jdbc.sql(
+                                SELECT
+                                        + """
+                                         where organization_id = :org and identity_id = :identity
+                                           and end_at > :from and start_at < :until and status <> 'cancelled'
+                                        """)
+                        .param("org", orgId)
+                        .param("identity", identityId)
+                        .param("from", timestamp(from))
+                        .param("until", timestamp(until))
+                        .query((rs, i) -> row(rs))
+                        .list());
+    }
+
+    public void markCancelled(String orgId, String id, String runId, Instant now) {
+        jdbc.sql(
+                        """
+                        update calendar_events set status = 'cancelled', last_seen_run_id = :run, updated_at = :now
+                        where organization_id = :org and id = :id
+                        """)
+                .param("org", orgId)
+                .param("id", id)
+                .param("run", runId)
+                .param("now", timestamp(now))
+                .update();
+    }
+
     public Optional<CalendarEvent> findById(String id) {
         return withAttendees(
                         jdbc.sql(SELECT + " where id = :id")

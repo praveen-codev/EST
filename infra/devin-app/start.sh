@@ -16,8 +16,10 @@ if [[ "$API_PORT" != "$BUILT_API_PORT" ]]; then
   exit 1
 fi
 PRODUCTION_ENV_FILE="${EST_PRODUCTION_ENV_FILE:-$ROOT/.env.local}"
+USE_LEGACY_CRYPTO_KEY=1
 case ",$SPRING_PROFILES_ACTIVE," in
   *,prod,*) IS_PROD=1; DEFAULT_ENV_FILE="$PRODUCTION_ENV_FILE" ;;
+  *,calendar-sandbox,*) IS_PROD=0; USE_LEGACY_CRYPTO_KEY=0; DEFAULT_ENV_FILE="$ROOT/.env.calendar-sandbox.local" ;;
   *) IS_PROD=0; DEFAULT_ENV_FILE="$ROOT/.env.sandbox.local" ;;
 esac
 ENV_FILE="${EST_ENV_FILE:-$DEFAULT_ENV_FILE}"
@@ -93,7 +95,7 @@ mkdir -p "$STATE_DIR"
 chmod 700 "$STATE_DIR"
 
 LEGACY_STATE_DIR="$HOME/.local/share/est-devin-app"
-if [[ ! -f "$STATE_DIR/crypto-key" && -z "${EST_STATE_DIR:-}" && -f "$LEGACY_STATE_DIR/crypto-key" ]]; then
+if [[ "$USE_LEGACY_CRYPTO_KEY" == 1 && ! -f "$STATE_DIR/crypto-key" && -z "${EST_STATE_DIR:-}" && -f "$LEGACY_STATE_DIR/crypto-key" ]]; then
   # Credentials stored before state was split per profile were encrypted with the shared key.
   cp "$LEGACY_STATE_DIR/crypto-key" "$STATE_DIR/crypto-key"
 fi

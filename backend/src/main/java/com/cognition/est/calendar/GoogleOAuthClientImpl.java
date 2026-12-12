@@ -29,13 +29,10 @@ import org.springframework.web.client.RestClientResponseException;
         matchIfMissing = true)
 public class GoogleOAuthClientImpl implements GoogleOAuthClient {
     private static final Logger log = LoggerFactory.getLogger(GoogleOAuthClientImpl.class);
+    static final String EVENTS_READONLY =
+            "https://www.googleapis.com/auth/calendar.events.readonly";
     public static final List<String> SCOPES =
-            List.of(
-                    "openid",
-                    "email",
-                    "profile",
-                    "https://www.googleapis.com/auth/calendar.readonly",
-                    "https://www.googleapis.com/auth/calendar.events.readonly");
+            List.of("openid", "email", "profile", EVENTS_READONLY);
 
     private final EstProperties props;
     private final GoogleIdTokenVerifier verifier;
@@ -55,7 +52,7 @@ public class GoogleOAuthClientImpl implements GoogleOAuthClient {
                 + enc(g.redirectUri())
                 + "&response_type=code&scope="
                 + enc(String.join(" ", SCOPES))
-                + "&access_type=offline&prompt=consent&include_granted_scopes=true&state="
+                + "&access_type=offline&prompt=consent&state="
                 + enc(state)
                 + "&code_challenge="
                 + enc(codeChallenge)
@@ -85,6 +82,10 @@ public class GoogleOAuthClientImpl implements GoogleOAuthClient {
             String idToken = (String) body.get("id_token");
             GoogleIdentity who = verifier.verify(idToken);
             String scope = (String) body.getOrDefault("scope", "");
+            List<String> scopes = Arrays.asList(scope.split(" "));
+            if (!hasLeastPrivilegeCalendarGrant(scopes))
+                throw new CalendarProvider.CalendarAccessException(
+                        "Google did not grant the expected Calendar permission", false, null);
             return new Tokens(
                     (String) body.get("refresh_token"),
                     (String) body.get("access_token"),
@@ -92,7 +93,7 @@ public class GoogleOAuthClientImpl implements GoogleOAuthClient {
                     who.email(),
                     who.sub(),
                     who.name(),
-                    Arrays.asList(scope.split(" ")));
+                    scopes);
         } catch (RestClientResponseException e) {
             log.warn("Google token exchange failed: {}", e.getStatusCode());
             throw new CalendarProvider.CalendarAccessException(
@@ -103,11 +104,24 @@ public class GoogleOAuthClientImpl implements GoogleOAuthClient {
         }
     }
 
+    static boolean hasLeastPrivilegeCalendarGrant(List<String> scopes) {
+        return scopes.contains(EVENTS_READONLY)
+                && scopes.stream()
+                        .noneMatch(
+                                s ->
+                                        s.startsWith("https://www.googleapis.com/auth/calendar")
+                                                && !EVENTS_READONLY.equals(s));
+    }
+
     @Override
     public void revoke(String refreshToken) {
+        var form = new LinkedMultiValueMap<String, String>();
+        form.add("token", refreshToken);
         try {
             http.post()
-                    .uri("https://oauth2.googleapis.com/revoke?token=" + enc(refreshToken))
+                    .uri("https://oauth2.googleapis.com/revoke")
+                    .contentType(MediaType.APPLICATION_FORM_URLENCODED)
+                    .body(form)
                     .retrieve()
                     .toBodilessEntity();
         } catch (RestClientResponseException e) {

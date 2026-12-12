@@ -49,7 +49,12 @@ public class IdentityRepository {
     public List<Identity> findActive(String orgId) {
         return jdbc.sql(
                         SELECT
-                                + " where organization_id = :org and status = 'ACTIVE' order by created_at")
+                                + """
+                                 where organization_id = :org and status = 'ACTIVE'
+                                   and exists (select 1 from members m where m.id = member_identities.member_id
+                                     and m.organization_id = :org and m.status = 'ACTIVE')
+                                 order by created_at
+                                """)
                 .param("org", orgId)
                 .query(MAPPER)
                 .list();
@@ -57,6 +62,17 @@ public class IdentityRepository {
 
     public Optional<Identity> findById(String orgId, String memberId, String id) {
         return jdbc.sql(SELECT + " where organization_id = :org and member_id = :m and id = :id")
+                .param("org", orgId)
+                .param("m", memberId)
+                .param("id", id)
+                .query(MAPPER)
+                .optional();
+    }
+
+    public Optional<Identity> findOwnedForUnlink(String orgId, String memberId, String id) {
+        return jdbc.sql(
+                        SELECT
+                                + " where organization_id = :org and member_id = :m and id = :id for update")
                 .param("org", orgId)
                 .param("m", memberId)
                 .param("id", id)
@@ -125,13 +141,19 @@ public class IdentityRepository {
     }
 
     public void updateToken(
-            String id, EncryptedToken token, String providerSub, String displayName, Instant now) {
+            String id,
+            EncryptedToken token,
+            String providerSub,
+            String displayName,
+            List<String> scopes,
+            Instant now) {
         jdbc.sql(
-                        "update member_identities set refresh_token_enc = :enc, refresh_token_iv = :iv, provider_sub = coalesce(:sub, provider_sub), display_name = coalesce(:name, display_name), status = 'ACTIVE', last_error = null, updated_at = :now where id = :id")
+                        "update member_identities set refresh_token_enc = :enc, refresh_token_iv = :iv, provider_sub = coalesce(:sub, provider_sub), display_name = coalesce(:name, display_name), scopes = :scopes, sync_token = null, status = 'ACTIVE', last_error = null, updated_at = :now where id = :id")
                 .param("enc", token.ciphertext())
                 .param("iv", token.iv())
                 .param("sub", providerSub)
                 .param("name", displayName)
+                .param("scopes", Rows.pipeJoin(scopes))
                 .param("now", timestamp(now))
                 .param("id", id)
                 .update();
@@ -152,12 +174,6 @@ public class IdentityRepository {
                 .param("e", error)
                 .param("s", needsReauth ? "NEEDS_REAUTH" : "ACTIVE")
                 .param("now", timestamp(now))
-                .param("id", id)
-                .update();
-    }
-
-    public void clearSyncToken(String id) {
-        jdbc.sql("update member_identities set sync_token = null where id = :id")
                 .param("id", id)
                 .update();
     }

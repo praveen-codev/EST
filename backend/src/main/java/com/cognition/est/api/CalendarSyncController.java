@@ -32,7 +32,7 @@ public class CalendarSyncController {
     }
 
     @PostMapping("/sync")
-    @Operation(summary = "Run an incremental sync now for all of the caller's linked calendars")
+    @Operation(summary = "Refresh the caller's linked calendar meetings now")
     public List<SyncRun> syncNow() {
         requireDirectSync();
         Principal p = Principal.current();

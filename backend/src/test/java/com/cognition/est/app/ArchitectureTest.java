@@ -1,5 +1,6 @@
 package com.cognition.est.app;
 
+import static com.tngtech.archunit.lang.syntax.ArchRuleDefinition.classes;
 import static com.tngtech.archunit.lang.syntax.ArchRuleDefinition.noClasses;
 
 import com.tngtech.archunit.core.importer.ImportOption;
@@ -29,6 +30,33 @@ class ArchitectureTest {
                             "..est.api..",
                             "..est.calendar..")
                     .allowEmptyShould(true);
+
+    @ArchTest
+    static final ArchRule calendarSuggestionEngineHasNoEgressDependencies =
+            classes()
+                    .that()
+                    .resideInAPackage("..est.ai..")
+                    .should()
+                    .onlyDependOnClassesThat()
+                    .resideInAnyPackage(
+                            "..est.ai..",
+                            "..est.domain.model..",
+                            "java.lang..",
+                            "java.math",
+                            "java.time",
+                            "java.util..");
+
+    @ArchTest
+    static final ArchRule calendarSuggestionEngineCannotLaunchProcesses =
+            noClasses()
+                    .that()
+                    .resideInAPackage("..est.ai..")
+                    .should()
+                    .dependOnClassesThat()
+                    .haveFullyQualifiedName("java.lang.ProcessBuilder")
+                    .orShould()
+                    .dependOnClassesThat()
+                    .haveFullyQualifiedName("java.lang.Runtime");
 
     @ArchTest
     static final ArchRule devToolsNeverLeakIntoDomain =

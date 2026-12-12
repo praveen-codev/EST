@@ -30,7 +30,7 @@ import org.springframework.transaction.annotation.Transactional;
  */
 @Service
 public class IdentityService {
-    private static final Duration STATE_TTL = Duration.ofMinutes(10);
+    public static final Duration STATE_TTL = Duration.ofMinutes(10);
 
     private final GoogleOAuthClient oauth;
     private final IdentityRepository identities;
@@ -65,7 +65,7 @@ public class IdentityService {
     }
 
     @Transactional
-    public String startLink(String orgId, String memberId, Instant now) {
+    public LinkStart startLink(String orgId, String memberId, Instant now) {
         members.findById(memberId)
                 .filter(m -> m.orgId().equals(orgId))
                 .orElseThrow(() -> new NotFoundException("No member " + memberId));
@@ -86,8 +86,10 @@ public class IdentityService {
                 .param("now", timestamp(now))
                 .param("exp", timestamp(now.plus(STATE_TTL)))
                 .update();
-        return oauth.authorizationUrl(state, challenge);
+        return new LinkStart(oauth.authorizationUrl(state, challenge), state);
     }
+
+    public record LinkStart(String authorizationUrl, String state) {}
 
     public record LinkResult(String identityId, String orgId, String memberId) {}
 
@@ -101,7 +103,11 @@ public class IdentityService {
             throw new IllegalArgumentException("Missing code or state");
         var row =
                 jdbc.sql(
-                                "select member_id, pkce_verifier_enc, pkce_verifier_iv, expires_at, organization_id from oauth_link_states join members on members.id = oauth_link_states.member_id where state_hash = :h")
+                                """
+                                select s.member_id, s.pkce_verifier_enc, s.pkce_verifier_iv, s.expires_at, m.organization_id
+                                from oauth_link_states s join members m on m.id = s.member_id
+                                where s.state_hash = :h and m.status = 'ACTIVE'
+                                """)
                         .param("h", sha256Hex(state))
                         .query(
                                 (rs, i) ->
@@ -117,9 +123,10 @@ public class IdentityService {
                                 () ->
                                         new IllegalArgumentException(
                                                 "Unknown or already used state"));
-        jdbc.sql("delete from oauth_link_states where state_hash = :h")
-                .param("h", sha256Hex(state))
-                .update();
+        if (jdbc.sql("delete from oauth_link_states where state_hash = :h")
+                        .param("h", sha256Hex(state))
+                        .update()
+                != 1) throw new IllegalArgumentException("Unknown or already used state");
         if (((Instant) row[3]).isBefore(now))
             throw new IllegalArgumentException("Link request expired; start again");
         String memberId = (String) row[0];
@@ -143,6 +150,7 @@ public class IdentityService {
                     new IdentityRepository.EncryptedToken(enc.ciphertext(), enc.iv()),
                     tokens.sub(),
                     tokens.displayName(),
+                    tokens.scopes(),
                     now);
         } else {
             id = Ids.fresh("idn");
@@ -177,7 +185,7 @@ public class IdentityService {
     public void unlink(String orgId, String memberId, String identityId, Instant now) {
         Identity idn =
                 identities
-                        .findById(orgId, memberId, identityId)
+                        .findOwnedForUnlink(orgId, memberId, identityId)
                         .orElseThrow(
                                 () -> new NotFoundException("No linked calendar " + identityId));
         identities

@@ -42,5 +42,13 @@ infra/devin-app/start.sh
 
 Production uses `SPRING_PROFILES_ACTIVE=prod` (reads `.env.local`).
 
+To test real Calendar OAuth, use `SPRING_PROFILES_ACTIVE=calendar-sandbox` with a fresh,
+isolated Neon database and a test OAuth client. The launcher reads `.env.calendar-sandbox.local`
+for the two database URLs. Set the exact HTTPS web origin and callback, domain allow-list,
+bootstrap admin, OAuth client and shared encryption key as described in
+[`infra/neon/README.md`](../neon/README.md#real-calendar-sandbox). The Devin preview proxy
+restricts users to Devin organization access; verify Google accepts the exact preview URL
+for the test client. Use an externally scheduled worker, never the Devin VM's idle timer.
+
 The launcher generates persistent JWT and encryption keys under
 `~/.local/share/est-<profile>`. Set `EST_STATE_DIR` to move that state.

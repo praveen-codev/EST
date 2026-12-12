@@ -21,6 +21,7 @@ import org.springframework.stereotype.Component;
 @Order(Ordered.HIGHEST_PRECEDENCE)
 public class TrackGuard implements ApplicationRunner {
     public static final String PROD = "prod";
+    public static final String CALENDAR_SANDBOX = "calendar-sandbox";
 
     private final EstProperties props;
     private final JdbcClient jdbc;
@@ -33,14 +34,25 @@ public class TrackGuard implements ApplicationRunner {
     @Override
     public void run(ApplicationArguments args) {
         check(props);
+        if (CALENDAR_SANDBOX.equals(props.track())
+                && (!props.jwt().cookieSecure()
+                        || props.google().clientId().isBlank()
+                        || props.google().clientSecret().isBlank()
+                        || props.allowedDomains().stream().noneMatch(domain -> !domain.isBlank())
+                        || props.bootstrapAdminEmails().stream()
+                                .noneMatch(email -> !email.isBlank())))
+            throw new IllegalStateException(
+                    "Calendar Sandbox requires secure cookies, Google OAuth, allowed domains and a bootstrap admin");
         claim(jdbc, props.track(), Instant.now());
     }
 
     public static void check(EstProperties props) {
         boolean developer = props.dev().endpointsEnabled() || props.google().mock();
-        if (developer && PROD.equals(props.track()))
+        if (developer && (PROD.equals(props.track()) || CALENDAR_SANDBOX.equals(props.track())))
             throw new IllegalStateException(
-                    "Dev endpoints and mock Google are not allowed on the prod track");
+                    "Dev endpoints and mock Google are not allowed on the "
+                            + props.track()
+                            + " track");
     }
 
     public static Optional<String> claimed(JdbcClient jdbc) {

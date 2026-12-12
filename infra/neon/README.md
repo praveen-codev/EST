@@ -36,6 +36,37 @@ npm start
 The `sandbox` profile uses real Google sign-in, so its deployment still needs the normal
 `GOOGLE_CLIENT_ID` and `GOOGLE_CLIENT_SECRET`. Calendar linking remains disabled.
 
+## Real Calendar Sandbox
+
+The `calendar-sandbox` profile is for real Google OAuth acceptance testing, not the demo or
+replication sandbox. Provision a fresh isolated Neon project/branch; do not fork production
+data or reuse a database claimed as `prod` or `sandbox`. Use a separate test OAuth client and
+only synthetic meetings owned by named testers. There is no production replication into this
+track. No existing database is converted automatically.
+
+1. Configure the test client per [Google setup](../runbooks/google-cloud.md). Use the exact
+   origin and callback on a controlled HTTPS host, e.g. `https://est-sandbox.example.com` and
+   `https://est-sandbox.example.com/api/v1/calendar/identities/link/callback`.
+2. Set `SPRING_PROFILES_ACTIVE=calendar-sandbox`, `GOOGLE_CLIENT_ID`,
+   `GOOGLE_CLIENT_SECRET`, `GOOGLE_REDIRECT_URI`, `EST_WEB_ORIGINS`,
+   `EST_ALLOWED_DOMAINS`, `EST_BOOTSTRAP_ADMIN_EMAILS`, the JWT key pair, and a distinct
+   32-byte base64 `EST_CRYPTO_KEY`. Bind the pooled application role via
+   `SPRING_DATASOURCE_URL/USERNAME/PASSWORD` and the direct Flyway role via
+   `SPRING_FLYWAY_URL/USER/PASSWORD`. For the Devin launcher, supply
+   `DATABASE_URL` and `DATABASE_URL_UNPOOLED` through `.env.calendar-sandbox.local`
+   or its documented launcher variables. Use the platform secret store; prefer TLS hostname
+   verification. Start the API once to migrate/claim the sandbox. Use a separate runtime role
+   without DDL after migrations if managing schema outside the API.
+3. Run `infra/neon/sync-calendars.sh` from an external scheduler with
+   `EST_SYNC_TRACK=calendar-sandbox`, direct `EST_CALENDAR_SANDBOX_DATABASE_URL`, the same
+   **sandbox** OAuth client and `EST_CRYPTO_KEY`, and the same release artifact. A Cloud Run
+   Job triggered by Cloud Scheduler runs independently of web traffic. For the Cloud Run Jobs
+   API use an OAuth-authenticated scheduler service account with Run Invoker on that job.
+   Do not schedule the replication script for Calendar Sandbox.
+4. Link two approved users with synthetic events. Verify first import, a scheduled update
+   while the web app is idle, cancellation and unlink. Monitor counts and alert on failed or
+   missed runs; do not log callback parameters, credentials, meeting content or attendees.
+
 ## Track rules
 
 ### Production
@@ -73,7 +104,9 @@ Each database records its track in `deployment_track` on first start. The distri
 source that is not production or a target that is not sandbox, and claims an unclaimed target as
 sandbox.
 
-The distributor may copy:
+The distributor is off unless `EST_ALLOW_CONFIDENTIAL_SANDBOX_REPLICATION=true`. Only enable
+with data-owner approval: the following fields are not anonymized even though tokens and raw
+provider JSON are omitted. The distributor may copy:
 
 - Organization and member identity keys needed to resolve the owner.
 - Tokenless identity metadata.
@@ -105,13 +138,13 @@ infra/neon/migrate-archive.sh
 Preview a production-to-sandbox replication:
 
 ```bash
-infra/neon/replicate-calendar-evidence.sh
+EST_ALLOW_CONFIDENTIAL_SANDBOX_REPLICATION=true infra/neon/replicate-calendar-evidence.sh
 ```
 
 Apply it:
 
 ```bash
-EST_REPLICATION_DRY_RUN=false infra/neon/replicate-calendar-evidence.sh
+EST_ALLOW_CONFIDENTIAL_SANDBOX_REPLICATION=true EST_REPLICATION_DRY_RUN=false infra/neon/replicate-calendar-evidence.sh
 ```
 
 The default evidence window includes events ending in the previous 30 days or later. Override it
@@ -129,6 +162,7 @@ never run Flyway, serve no traffic, and print one counts-only line.
 | Name | Used by | Value |
 |---|---|---|
 | `EST_PROD_DATABASE_URL` | calendar sync | Direct `postgres://` URL for the production sync role |
+| `EST_CALENDAR_SANDBOX_DATABASE_URL` | Calendar Sandbox sync | Direct `postgres://` URL for the separate sandbox sync role |
 | `EST_CRYPTO_KEY` | calendar sync | The production refresh-token key; must equal the API's key |
 | `GOOGLE_CLIENT_ID` | calendar sync | Production OAuth client ID |
 | `GOOGLE_CLIENT_SECRET` | calendar sync | Production OAuth client secret |
@@ -136,8 +170,8 @@ never run Flyway, serve no traffic, and print one counts-only line.
 | `EST_SANDBOX_DATABASE_URL` | replication | Direct `postgres://` URL for the sandbox writer role |
 
 Non-secret settings: `EST_REPLICATION_DRY_RUN` (defaults to `true`; the schedule sets `false`),
-`EST_SYNC_ORG`, `EST_REPLICATION_ORG`, `EST_REPLICATION_LOOKBACK_DAYS`, `EST_JOB_JAR`. URLs default
-to `sslmode=require`.
+`EST_SYNC_TRACK` (defaults to `prod`), `EST_SYNC_ORG`, `EST_REPLICATION_ORG`,
+`EST_REPLICATION_LOOKBACK_DAYS`, `EST_JOB_JAR`. URLs default to `sslmode=require`.
 
 ### Database roles
 
@@ -156,13 +190,15 @@ create:
 ### Safety checks
 
 - **Calendar sync** (`infra/neon/sync-calendars.sh`, main class `CalendarSyncJob`).
-  - The run is refused unless the profile is `prod` with calendar sync enabled and mock Google off.
-  - The database must already be claimed as `prod`. The job never claims a track.
+  - The run requires the requested profile and database claim to match (`prod` or
+    `calendar-sandbox`), with calendar sync enabled and mock Google off. The job never claims a track.
   - The database must carry exactly this build's versioned migrations.
   - Each active identity syncs in its own transaction. That transaction holds the identity's
     `member_identities` row lock (`FOR UPDATE SKIP LOCKED`), the same lock the API's manual sync
     takes. While one sync holds it, the other skips that identity and reports it as `busy`.
-  - A failure affects only its own identity and is recorded in `calendar_sync_runs`.
+  - It syncs linked calendars of ACTIVE members. A successful Google request refreshes the primary
+    calendar window (past 30 days through next 60 days). Previously loaded meetings missing from
+    that window are withdrawn, without deleting sessions. Each failure is isolated to one identity.
 - **Replication** (`infra/neon/replicate-calendar-evidence.sh`).
   - Source and target must be different databases.
   - The source must be `prod` and the target `sandbox` (an unclaimed sandbox is claimed).
@@ -183,15 +219,11 @@ lock.
 ```bash
 cd backend && ./gradlew bootJar --no-daemon -q && cd ..
 export EST_JOB_JAR="$(ls backend/build/libs/est-api-*.jar | grep -v -- -plain)"
-infra/neon/sync-calendars.sh; sync=$?
-[ "$sync" -eq 0 ] || [ "$sync" -eq 3 ] || exit "$sync"
-EST_REPLICATION_DRY_RUN=false infra/neon/replicate-calendar-evidence.sh; repl=$?
-[ "$repl" -eq 0 ] || [ "$repl" -eq 4 ] || exit "$repl"
-exit "$sync"
+infra/neon/sync-calendars.sh
 ```
 
-A busy replication (`4`) is retried by the next run. A partial sync (`3`) still replicates the
-evidence that did sync, then fails the run so someone looks at `calendar_sync_runs`.
+A partial sync (`3`) reports that some identities need attention. Keep production-to-sandbox
+replication in a separate, explicitly approved schedule if enabled at all.
 
 ## Migrations
 

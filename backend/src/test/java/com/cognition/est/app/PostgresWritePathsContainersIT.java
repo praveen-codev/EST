@@ -401,7 +401,8 @@ class PostgresWritePathsContainersIT {
 
     private String linkState(Instant now) {
         return UriComponentsBuilder.fromUri(
-                        URI.create(identityService.startLink(ORG, SEEDED_MEMBER, now)))
+                        URI.create(
+                                identityService.startLink(ORG, SEEDED_MEMBER, now).authorizationUrl()))
                 .build()
                 .getQueryParams()
                 .getFirst("state");

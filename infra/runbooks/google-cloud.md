@@ -5,9 +5,10 @@ The API uses one Google OAuth 2.0 **Web application** client for both purposes:
 | Purpose | Flow | Scopes |
 |---|---|---|
 | Sign in to EST | Google Identity Services in the browser → ID token → `POST /api/v1/auth/google` | `openid email profile` |
-| Link a Google Calendar ("partner account") | Authorization code + PKCE, server-side exchange, offline access → `POST /api/v1/calendar/identities/link/start` | `https://www.googleapis.com/auth/calendar.readonly` `https://www.googleapis.com/auth/calendar.events.readonly` |
+| Link a Google Calendar ("partner account") | Authorization code + PKCE, server-side exchange, offline access → `POST /api/v1/calendar/identities/link/start` | `openid email profile https://www.googleapis.com/auth/calendar.events.readonly` |
 
-The `local` profile never calls Google (`est.google.mock=true`); you only need this for `qa`/`prod`.
+The mock `local` and `devin-app` profiles never call Google. Use `calendar-sandbox`
+for a hosted end-to-end test with a separate Google client and isolated test database.
 
 ## 1. Project and API
 
@@ -23,9 +24,10 @@ The `local` profile never calls Google (`est.google.mock=true`); you only need t
    with the engineers' addresses listed as *test users* (max 100) until you request verification.
 3. App name `Enablement Session Tracker`, support email, developer contact.
 4. **Scopes**: add `openid`, `.../auth/userinfo.email`, `.../auth/userinfo.profile`,
-   `.../auth/calendar.readonly`, `.../auth/calendar.events.readonly`.
-   The calendar scopes are *sensitive*; for External apps Google requires verification before
-   anyone outside the test-user list can grant them.
+   `.../auth/calendar.events.readonly`. The calendar scope is sensitive. External Testing is for
+   named testers and Calendar refresh tokens typically expire after seven days. For a production
+   External deployment, complete applicable Google verification, use a verified domain you
+   control, and publish. Internal is an option for an eligible Google Workspace.
 
 ## 3. OAuth client
 
@@ -36,7 +38,9 @@ The `local` profile never calls Google (`est.google.mock=true`); you only need t
    - your QA/prod web origin(s)
 4. **Authorised redirect URIs** (where Google sends the calendar-link authorization code):
    - `http://localhost:8080/api/v1/calendar/identities/link/callback`
-   - `https://<qa-api-host>/api/v1/calendar/identities/link/callback`
+   - `https://<web-host>/api/v1/calendar/identities/link/callback` for same-origin hosting.
+     In split mode specify the actual public API host. Register the exact URL and use it in
+     `GOOGLE_REDIRECT_URI`. Keep production and Calendar Sandbox clients separate.
 5. Copy the **Client ID** and **Client secret**.
 
 ## 4. Environment
@@ -65,6 +69,8 @@ ever used server-side for the code exchange; the browser sees the client ID alon
 
 - Refresh tokens from Google are stored AES-256-GCM encrypted with `EST_CRYPTO_KEY`; rotate the key
   by re-encrypting (`backend` ships a `rotate-crypto-key` task in Phase 4).
-- Unlinking an identity calls Google's revoke endpoint before deleting the row.
+- Unlinking attempts Google revocation and disables the identity, wiping the credential and
+  cursor but keeping imported evidence. When upgrading a broader grant, disconnect/revoke
+  the old grant first, then re-link under the new scope.
 - If a token exchange returns `invalid_grant`, the identity flips to `NEEDS_REAUTH`; sync skips it
   and the UI shows a re-link prompt. Nothing is retried blindly.
