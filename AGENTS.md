@@ -7,6 +7,23 @@ infra/      Dockerfile.api, compose.yaml, runbooks, scripts
 contracts/  openapi.yaml (API v1, source of truth), ai-fixtures/ (golden tests for the AI port)
 ```
 
+## Product intent
+
+EST helps Cognition Applied AI Engineers and forward-deployed engineers teach Devin enterprise features
+and work through customer use cases. The core job is to capture useful feedback immediately after a
+session with almost no typing, then make confirmed learning available to the next engineer.
+
+- Keep Today focused on the signed-in engineer's work, with one obvious way to enter feedback.
+  Put optional detail, history, and reporting behind that flow rather than in front of it.
+- Distinguish what an invitation says from what happened. Propose context from redacted evidence
+  and permitted history; never infer completed work, adoption, or a customer commitment from an invite.
+- Name the field workflow, the smallest useful change, and how to tell whether it saves time or improves
+  record quality. Use synthetic examples and default to existing records and views before adding forms.
+- Read the [product vision and dispatch backlog](docs/product-vision-and-roadmap.md) for history,
+  release gates, and field scenarios. Use [opportunity evaluation](.agents/skills/est-product-opportunity-eval/SKILL.md)
+  for workflow changes and [prefill iteration](.agents/skills/est-ai-extraction-iteration/SKILL.md)
+  for classification, extraction, or confidence changes.
+
 ## Toolchain (this machine uses sdkman)
 
 ```bash
@@ -38,7 +55,7 @@ cd web && pnpm e2e     # Playwright; starts the API (local profile) and the web 
   `X-CSRF` (nonce also returned in the token body and kept in localStorage — it is not a secret). Public
   routes: `/sign-in`, `/pending`. `GET /api/v1/features` tells the sign-in page about dev mode and the
   Google client id.
-- **Three layers never mix** (plan §14): `calendar_events` are evidence written only by sync;
+- **Three layers never mix**: `calendar_events` are evidence written only by sync;
   `suggestions` are AI proposals that require a decision; `sessions` are member-owned with per-field
   `provenance`. Sync and AI may never overwrite a `manual` field.
 - **No sessions on the server.** Access JWTs (RS256, 15 min) are validated statelessly; refresh
@@ -53,7 +70,7 @@ cd web && pnpm e2e     # Playwright; starts the API (local profile) and the web 
   Read `docs.spring.io/spring-boot/4.1` before assuming 3.x APIs. Testcontainers is 2.x
   (`org.testcontainers:testcontainers-postgresql`, `org.testcontainers.postgresql.PostgreSQLContainer`, no generics).
 - **AI engine** (`backend …/ai`, Phase 1D) must stay framework-free (ArchUnit rule) and deterministic;
-  parity with `web/lib/ai` is proven by golden fixtures in `contracts/ai-fixtures/`.
+  `contracts/ai-fixtures/` captures parity with the historical TypeScript prototype, not a live web engine.
 - **Formatting**: `./gradlew spotlessApply` (google-java-format 1.27 AOSP). Web: eslint/prettier via `pnpm lint`.
 - **Secrets** only via environment / `.env` (gitignored). `.env.example` documents every variable; the production
   mapping (Cloud Run env + Secret Manager names, Supabase session pooler) is in `infra/runbooks/deploy-gcp-supabase.html`.
